@@ -38,7 +38,7 @@
     "@angular/core": "21.2.24",
     "@angular/platform-browser": "21.2.24",
     "@angular/platform-server": "21.2.24",
-    "@formatjs/intl-durationformat": "0.13.0",
+    "@formatjs/intl-durationformat": "0.13.2",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
