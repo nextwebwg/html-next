@@ -1003,7 +1003,9 @@ export function useChildList<List>(
     const projected = (nodes: readonly VNode[]): VNode[] => nodes.filter(node => !omitted.has(node)).map(node => {
       if (node.type !== Fragment) {
         const scopes = vnodeRecords.get(node)?.presetScopes;
-        return scopes === undefined ? node : h(PreparedPreset, { key: node.key ?? undefined, node, scopes });
+        if (scopes === undefined) return node;
+        const props = { node, scopes };
+        return h(PreparedPreset, node.key === null ? props : { ...props, key: node.key });
       }
       const copy = cloneVNode(node);
       copy.children = projected(slotContent(node.children));
