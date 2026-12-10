@@ -6,6 +6,8 @@
 
 - Prepare Vue accepted presets from synchronous prop seeds and structured initial state, keeping the accepted value in the mounted preset's own state.
 
+- Expose initial selected-prop validity on Svelte delegated roots and keep later rejected writes from invalidating the accepted value.
+
 - Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
 
 - Document the generated Vue peer floor and the TypeScript range and tested version for the Angular compiler baseline.
