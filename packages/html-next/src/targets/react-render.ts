@@ -436,7 +436,13 @@ export function identityKey(value: unknown): string {
  * stable entry while the key stays. The entry's getters read the latest props; the link carries the
  * child's slot content and, once the child renders, its context providers.
  */
-type ChildDescriptor = { readonly key: string; readonly tag: string; readonly props: Readonly<Record<string, unknown>>; readonly slots?: Readonly<Record<string, unknown>> }
+type ResolvedChild = { readonly key: string; readonly tag: string; readonly props: Readonly<Record<string, unknown>>; readonly slots?: Readonly<Record<string, unknown>> };
+type PresetState = Readonly<Record<string, boolean>>;
+const emptyPresetState: PresetState = Object.freeze({});
+type PresetSnapshots = ReadonlyMap<string, { readonly instance: object; readonly value: PresetState }>;
+type PublishPreset = (key: string, tag: string, instance: object, value?: PresetState) => void;
+type ChildDescriptor = ResolvedChild
+  | { readonly key: string; readonly initial: ResolvedChild; readonly prepare: (snapshots: PresetSnapshots) => ResolvedChild | undefined }
   // Content the slot does not accept, which the parent warns about under its own file.
   | { readonly leftOut: string; readonly message: string };
 type ChildLink = {
@@ -467,6 +473,7 @@ function childEntry(tag: string, props: Readonly<Record<string, unknown>>): obje
  */
 type ChildOwner = {
   readonly entries: ReadonlyMap<string, object>; readonly accepts: ChildListSlots; readonly parent: ChildOwner | undefined;
+  readonly prepared: ReadonlySet<string>; readonly publishPreset: PublishPreset;
   readonly lists?: Readonly<Record<string, object[]>>; readonly at: Record<string, number>;
   readonly mounted: Set<object>; readonly changed: () => void;
   open: boolean; moved: boolean;
@@ -481,7 +488,8 @@ type ChildMark = {
   readonly tags: readonly string[];
   readonly props: Readonly<Record<string, unknown>>;
   readonly read?: (given: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
-  readonly delegate?: (given: Readonly<Record<string, unknown>>, props: Readonly<Record<string, unknown>>) => {
+  readonly seed?: PresetState;
+  readonly delegate?: (given: Readonly<Record<string, unknown>>, props: Readonly<Record<string, unknown>>, state: PresetState) => {
     readonly mark: ChildMark; readonly given: Readonly<Record<string, unknown>>;
   };
 };
@@ -495,17 +503,38 @@ function childSlots(given: Readonly<Record<string, unknown>>): Readonly<Record<s
 
 /** Resolve a generated invocation's lineage without rendering its component or running its hooks. */
 export function describeChild(key: string, mark: ChildMark, given: Readonly<Record<string, unknown>>, accepts: readonly string[], missing: ChildDescriptor[] = []): ChildDescriptor[] {
-  const seen = new Set<ChildMark>();
-  while (!seen.has(mark)) {
-    seen.add(mark);
-    const tag = mark.tags[0]!;
-    const props = mark.read?.(given) ?? markedProps(mark, given);
-    if (accepts.includes(tag)) return [{ key, tag, props, slots: childSlots(given) }];
-    const next = mark.delegate?.(given, props);
-    if (next === undefined) break;
-    ({ mark, given } = next);
-  }
-  return missing;
+  const resolve = (snapshots?: PresetSnapshots): { readonly child: ResolvedChild; readonly stateful: boolean } | undefined => {
+    const seen = new Set<ChildMark>();
+    let current = { mark, given };
+    let stateful = false;
+    while (!seen.has(current.mark)) {
+      const { mark, given } = current;
+      seen.add(mark);
+      const tag = mark.tags[0]!;
+      const props = mark.read?.(given) ?? markedProps(mark, given);
+      if (accepts.includes(tag)) return { stateful, child: { key, tag, props, slots: childSlots(given) } };
+      stateful ||= mark.seed !== undefined;
+      const next = mark.delegate?.(given, props, snapshots?.get(tag)?.value ?? mark.seed ?? emptyPresetState);
+      if (next === undefined) break;
+      current = next;
+    }
+    return undefined;
+  };
+  const initial = resolve();
+  return initial === undefined ? missing : initial.stateful
+    ? [{ key, initial: initial.child, prepare: (snapshots) => resolve(snapshots)?.child }] : [initial.child];
+}
+
+/** Publish only the real preset's committed values. An uncommitted render never registers state. */
+export function usePresetPreviewState(key: unknown, tag: string, value: PresetState): void {
+  const owner = React.useContext(ChildEntries);
+  const publish = typeof key === "string" && owner?.prepared.has(key) ? owner.publishPreset : undefined;
+  const instance = React.useRef({}).current;
+  React.useLayoutEffect(() => {
+    if (typeof key !== "string" || publish === undefined) return;
+    return () => publish(key, tag, instance);
+  }, [publish, key, tag]);
+  React.useLayoutEffect(() => { if (typeof key === "string") publish?.(key, tag, instance, value); });
 }
 
 /**
@@ -521,10 +550,24 @@ export function useChildLists(given: unknown, lists: ChildListSlots, tag: string
   readonly lists: Readonly<Record<string, readonly object[]>>; readonly entries: ChildOwner; readonly content: Readonly<Record<string, ReactNode>>;
 } {
   const parent = React.useContext(ChildEntries);
-  const kept = React.useRef(new Map<string, object>()).current;
+  const kept = React.useRef(new Map<string, object>());
   const mounted = React.useRef(new Set<object>()).current;
   const committed = React.useRef<Readonly<Record<string, readonly object[]>>>({});
-  const compiled = React.useRef<ChildOwner | undefined>(undefined);
+  const [presetSnapshots, setPresetSnapshots] = React.useState<ReadonlyMap<string, PresetSnapshots>>(() => new Map());
+  const publishPreset = React.useCallback<PublishPreset>((key, tag, instance, value) => {
+    setPresetSnapshots((previous) => {
+      const old = previous.get(key)?.get(tag);
+      if (value === undefined ? old?.instance !== instance
+        : old?.instance === instance && Object.keys(value).every((name) => value[name] === old.value[name])) return previous;
+      const next = new Map(previous);
+      const snapshots = new Map(previous.get(key));
+      if (value === undefined) snapshots.delete(tag);
+      else snapshots.set(tag, { instance, value });
+      if (snapshots.size === 0) next.delete(key);
+      else next.set(key, snapshots);
+      return next;
+    });
+  }, []);
   const rereading = React.useRef(false);
   const [, setRevision] = React.useState(0);
   const changed = React.useRef(() => { setRevision((revision) => revision + 1); }).current;
@@ -542,14 +585,19 @@ export function useChildLists(given: unknown, lists: ChildListSlots, tag: string
     content[slot] = typeof supplied === "function" ? supplied : childDescriptors(supplied, tag, slot, accepts, name, undefined);
   }
   const current = new Map<string, object>();
+  const prepared = new Set<string>();
   const result: Record<string, object[]> = {};
   for (const name of Object.keys(lists)) {
-    const direct = (descriptors[name] ?? []).flatMap((descriptor) => {
-      if ("leftOut" in descriptor) {
-        warnUnless(false, file + "#" + descriptor.leftOut, (file === "" ? "" : file + ": ") + "HR007: " + descriptor.message);
+    const direct = (descriptors[name] ?? []).flatMap((candidate) => {
+      if ("leftOut" in candidate) {
+        warnUnless(false, file + "#" + candidate.leftOut, (file === "" ? "" : file + ": ") + "HR007: " + candidate.message);
         return [];
       }
-      let entry = kept.get(descriptor.key);
+      const snapshots = presetSnapshots.get(candidate.key);
+      const descriptor = "prepare" in candidate ? snapshots === undefined ? candidate.initial : candidate.prepare(snapshots) : candidate;
+      if (descriptor === undefined) return [];
+      if ("prepare" in candidate) prepared.add(descriptor.key);
+      let entry = kept.current.get(descriptor.key);
       if (entry === undefined || childLinks.get(entry)!.tag !== descriptor.tag) entry = childEntry(descriptor.tag, descriptor.props);
       const link = childLinks.get(entry)!;
       discardUncommittedClaims(link);
@@ -560,13 +608,12 @@ export function useChildLists(given: unknown, lists: ChildListSlots, tag: string
     result[name] = given === undefined && mounted.size > 0 ? withMounted(direct, committed.current[name], mounted) : direct;
   }
   for (const entry of mounted) discardUncommittedClaims(childLinks.get(entry)!);
-  kept.clear();
-  for (const [key, entry] of current) kept.set(key, entry);
   if (given !== undefined) for (const name of Object.keys(result)) Object.freeze(result[name]);
   const owner: ChildOwner = given !== undefined
-    ? compiled.current ??= { entries: kept, accepts: lists, parent, at: {}, mounted, changed, open: false, moved: false }
-    : { entries: kept, accepts: lists, parent, lists: result, at: {}, mounted, changed, open: true, moved: false };
+    ? { entries: current, accepts: lists, parent, prepared, publishPreset, at: {}, mounted, changed, open: false, moved: false }
+    : { entries: current, accepts: lists, parent, prepared, publishPreset, lists: result, at: {}, mounted, changed, open: true, moved: false };
   React.useLayoutEffect(() => {
+    kept.current = current;
     if (owner.lists === undefined) return;
     owner.open = false;
     committed.current = owner.lists;

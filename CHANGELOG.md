@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Prepare React and Preact accepted presets from literal boolean state and update their borrowed slots when that state changes.
+
 - Keep React and Preact presets in accepted child lists when their delegation is independent of local state.
 
 - Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.

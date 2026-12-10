@@ -1587,9 +1587,20 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
   const stateSelected = target.props.some(({ contract }) =>
     contract.select !== undefined && !Object.hasOwn(definition.contract.props, contract.select.from));
   let prepareDelegate = "";
+  const seeds = !forwardChildEntry || delegate === undefined ? [] : states.flatMap((state) => {
+    const expression = state.expression?.ast;
+    return state.initializer === undefined && state.type === "boolean" && expression?.kind === "literal" &&
+      typeof expression.value === "boolean" && readsMountedScope(root, new Set([state.name]))
+      ? [{ name: state.name, value: expression.value }] : [];
+  });
+  let preparedStates: typeof seeds = [];
+  const unavailable = new Set(mountedNames);
+  for (const state of seeds) unavailable.delete(state.name);
   if (forwardChildEntry && delegate !== undefined && root.flow === undefined && lists.length === 0 && !stateSelected &&
-    !readsMountedScope(root, mountedNames) && root.children.every(canPrepareProjection)) {
+    !readsMountedScope(root, unavailable) && root.children.every(canPrepareProjection)) {
+    preparedStates = seeds;
     const previewScope = { ...scope, code: new Map(target.props.map((prop) => [prop.name, `previewProps[${quote(prop.name)}]`])) };
+    for (const state of preparedStates) previewScope.code.set(state.name, `__previewState[${quote(state.name)}]`);
     const forwards = root.attributes.some(({ kind }) => kind === "forward");
     const schema = forwards && Object.keys(delegate.contract.props).length > 0 ? invocationSchema(delegate.contract.props, reactAttribute) : undefined;
     const unclaimed = JSON.stringify(["children", "slots", "ref", "htmlNextEntry", "component", "data-component", ...target.props.map(({ name }) => name),
@@ -1604,7 +1615,8 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       given.push(`slots: ${invocationSlotsSource(delegate.contract.tag, groups, previewScope, lowering, imports, new Set(), attachments, previewState)}`);
       if (previewState.usesSlotPropChecks) renderState.usesSlotPropChecks = true;
     }
-    prepareDelegate = `, delegate: (props: Record<string, any>, previewProps: Record<string, any>) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
+    const seed = preparedStates.length === 0 ? "" : `, seed: { ${preparedStates.map(({ name, value }) => `${propKey(name)}: ${value}`).join(", ")} }`;
+    prepareDelegate = `${seed}, delegate: (props: Record<string, any>, previewProps: Record<string, any>${seed === "" ? "" : ", __previewState: Readonly<Record<string, boolean>>"}) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
   }
   const readChildProps = !markChild || target.props.length === 0 || stateSelected ? ""
     : `, read: (given: Readonly<Record<string, unknown>>) => {
@@ -2162,6 +2174,8 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       return handler === undefined ? "undefined" : `() => ${handlerNames.get(name!)!}(${handlerTakesEvent.has(handler) ? `new Event(${quote(type)})` : ""})`;
     }).join(", ")});`]),
     ...(!claimSlots ? [] : [`  const htmlNextSlots = useSlotClaims(${!acceptedBy ? "" : `useChildEntry(_htmlNextEntry, ${name}.htmlNextChild, props${providedContexts.size === 0 ? "" : `, (htmlNextContent: ReactNode) => ${provide("<>{htmlNextContent}</>")}`})`});`]),
+    ...(preparedStates.length === 0 ? [] : [`  ${lowering.use("usePresetPreviewState")}(_htmlNextEntry, ${quote(definition.contract.tag)}, { ${preparedStates.map((state) =>
+      `${propKey(state.name)}: ${valueNames.get(state.name)!}`).join(", ")} });`]),
     // Server rendering reads how many head-declaring components enclose each one from this context.
     `  return (${definition.head !== undefined ? `<HeadDepth value={headDepth}>${componentMarkup}</HeadDepth>` : componentMarkup});`,
     "}",
