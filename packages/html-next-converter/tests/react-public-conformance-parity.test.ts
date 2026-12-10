@@ -12,14 +12,16 @@ import { parseFragment } from "parse5";
 import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from "playwright";
 
 import { cases } from "../../html-next/tests/conformance/cases.js";
+import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 import { convertComponents } from "../src/index.js";
+import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
 const nodeModulesPath = fileURLToPath(new URL("../node_modules", import.meta.url));
 const livePath = fileURLToPath(new URL("../../html-next/src/live.ts", import.meta.url));
 const baseStyle = "<style>html { color-scheme: light; } body { margin: 8px; font: 16px/1.4 Arial, sans-serif; }</style>";
-const successful = cases.filter((testCase) => "probe" in testCase.expect);
+const successful = [...cases.filter((testCase) => "probe" in testCase.expect), acceptedChildLineageCase];
 
 type HtmlNode = {
   readonly nodeName: string;
@@ -27,18 +29,7 @@ type HtmlNode = {
   readonly value?: string;
   readonly attrs?: readonly { readonly name: string; readonly value: string }[];
   readonly childNodes?: readonly HtmlNode[];
-  readonly sourceCodeLocation?: { readonly startOffset: number; readonly endOffset: number };
 };
-
-function scene(source: string): { readonly definition: string; readonly invocation: string } {
-  const nodes = parseFragment(source, { sourceCodeLocationInfo: true }).childNodes as readonly HtmlNode[];
-  const carrier = nodes.find((node) => node.tagName === "template" && node.attrs?.some((attribute) => attribute.name === "component"));
-  assert.ok(carrier?.sourceCodeLocation, "the shared case must contain a component definition");
-  return {
-    definition: source.slice(carrier.sourceCodeLocation.startOffset, carrier.sourceCodeLocation.endOffset),
-    invocation: source.slice(carrier.sourceCodeLocation.endOffset),
-  };
-}
 
 function consumer(invocation: string, tag: string, componentName: string, props: Readonly<Record<string, { readonly type: TypeInput }>>): string {
   const nodes = parseFragment(invocation).childNodes as readonly HtmlNode[];
@@ -97,16 +88,16 @@ for (const target of ["react", "preact"] as const) describe.skipIf(!enabled)(`pu
 
   const prepare = async (index: number, testCase: (typeof successful)[number], mode: "application" | "library") => {
     if (artifacts.has(`${index}:${mode}`)) return;
-    const { definition, invocation } = scene(testCase.source);
-    const parsedDefinition = parseComponent(definition, testCase.name);
+    const { definition, entryDefinition, invocation, tags } = conformanceScene(testCase.source);
+    const parsedDefinition = parseComponent(entryDefinition, testCase.name);
     const caseDirectory = join(directory, String(index), mode);
     await mkdir(caseDirectory, { recursive: true });
     await writeFile(join(caseDirectory, "component.html"), definition);
     const outDirectory = join(caseDirectory, "out");
     const manifest = await convertComponents({ mode, target, entries: ["component.html"], root: caseDirectory, outDirectory });
-    assert.deepEqual(manifest.components.map((component) => component.tag), [parsedDefinition.contract.tag]);
+    assert.deepEqual(manifest.components.map((component) => component.tag).sort(), [...tags].sort());
     assert.equal(manifest.output.entry, `${target}/${mode === "application" ? "application" : "index"}.ts`);
-    const component = manifest.components[0]!;
+    const component = manifest.components.find(({ tag }) => tag === parsedDefinition.contract.tag)!;
     const expression = consumer(invocation, parsedDefinition.contract.tag, component.name, parsedDefinition.contract.props);
     const style = manifest.output.artifacts.find((artifact) => artifact.kind === "style");
     const css = style === undefined ? "" : await readFile(join(outDirectory, style.path), "utf8");
@@ -158,7 +149,7 @@ export const render = () => renderToString(${expression});
               browser.newPage({ viewport: { width: 800, height: 600 } }), browser.newPage({ viewport: { width: 800, height: 600 } })]);
             const errors: string[] = [];
             try {
-              const { definition, invocation } = scene(testCase.source);
+              const { definition, invocation } = conformanceScene(testCase.source);
               const output = artifacts.get(`${index}:${mode}`)!;
               for (const page of [live, react, hydrated]) page.on("pageerror", (error) => errors.push(error.message));
               await live.setContent(`${baseStyle}${definition}<main>${invocation}</main>`);

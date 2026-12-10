@@ -82,6 +82,7 @@ const source = `<template component="x-column" status="early" summary="One colum
 const controller = `export default function initialize(host) {
   return host.effect(() => host.root.setAttribute("data-columns", host.state.columns.map((column) => column.header ?? column.field ?? "-").join(",")));
 }`;
+const invalidRuntimeContent = "<span>no</span>stray";
 
 /**
  * Hand-written consumers in each framework's own JSX, giving the same tables as `x-products`,
@@ -237,7 +238,7 @@ describe.skipIf(!enabled)("columns as markup in React and Preact", () => {
     await symlink(nodeModules, join(directory, "node_modules"), "dir");
     await writeFile(join(directory, "package.json"), '{"type":"module"}');
     await mkdir(join(directory, "components"));
-    await writeFile(join(directory, "components/table.html"), source);
+    await writeFile(join(directory, "components/table.html"), source.replace(invalidRuntimeContent, ""));
     await writeFile(join(directory, "components/table.js"), controller);
     liveBundle = join(directory, "live.js");
     await build({ entryPoints: [fileURLToPath(new URL("../../html-next/src/live.ts", import.meta.url))], outfile: liveBundle,
@@ -289,10 +290,11 @@ if (mount.hasChildNodes()) hydrate(<App />, mount); else render(<App />, mount);
     assert.match(await readFile(join(directory, "react/react/components/XDatatable.tsx"), "utf8"), /const columns = htmlNextLists\.lists\["columns"\] as \{\s*field: string \| null;\s*header: string \| null;\s*\}\[\];/);
   }, 60_000);
 
-  const openLive = async (page: Page, tag: string): Promise<string[]> => {
+  const openLive = async (page: Page, tag: string, runtimeInvalid = false): Promise<string[]> => {
     const warnings: string[] = [];
     page.on("console", (message) => { if (message.type() === "warning") warnings.push(message.text()); });
-    await page.setContent(`${source}<div id="mount"><${tag}></${tag}></div>`);
+    const definitions = runtimeInvalid ? source : source.replace(invalidRuntimeContent, "");
+    await page.setContent(`${definitions}<div id="mount"><${tag}></${tag}></div>`);
     await page.addScriptTag({ path: liveBundle });
     await page.evaluate(`window.HtmlRuntime.observeDocument(document)`);
     // The table's controller, given each table's host as live's loader would.
@@ -356,18 +358,18 @@ if (mount.hasChildNodes()) hydrate(<App />, mount); else render(<App />, mount);
         });
       }
 
-      if (hand !== "wrapped") it(`${consumer} warns like live for children a slot does not accept, presets and plain content for a slot with props in ${engine}`, async () => {
+      if (hand !== "wrapped") it(`${consumer} accepts presets and warns for invalid runtime slot content in ${engine}`, async () => {
         const browser = await launchParityBrowser(browserType);
         try {
           const live = await browser.newPage();
           const converted = await browser.newPage();
-          const warned = [await openLive(live, "x-warned"), await openTarget(converted, target, "mount", hand ? "HandWarned" : "XWarned")];
+          const warned = [await openLive(live, "x-warned", hand), await openTarget(converted, target, "mount", hand ? "HandWarned" : "XWarned")];
           const expected = await tables(live, undefined, hand);
           assert.equal(await tables(converted, expected, hand), expected);
           // The same messages; each names its own definition file.
           const [native, generated] = warned.map((messages) => [...new Set(messages.filter((message) => message.includes("HR007"))
             .map((message) => message.replace(/^.*HR007: /, "")))].sort());
-          assert.equal(native!.length, 4);
+          assert.equal(native!.length, hand ? 3 : 1);
           assert.deepEqual(generated, native);
           assert.ok(warned[1]!.filter((message) => message.includes("HR007")).every((message) => message.startsWith("HR007: ")), warned[1]!.join("\n"));
         } finally { await browser.close(); }

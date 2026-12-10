@@ -1,3 +1,5 @@
+import type { ConformanceCase } from "../conformance/cases.js";
+
 export const acceptedChildSource = `<template component="x-column">
   <defs><prop name="field" type="string" default="default">Field.</prop><slot name="detail"></slot></defs>
   <strong>{$field}<slot name="detail"></slot></strong>
@@ -20,3 +22,40 @@ export const childAuthor = (extra = "") => `<template component="x-page"><main><
   ${directChildren}
   ${extra}
 </x-list></main></template>`;
+
+export const borrowedChildSource = acceptedChildSource
+  .replace('<slot name="detail"></slot></defs>', '<slot name="detail"></slot><slot></slot></defs>')
+  .replace('<strong>{$field}<slot name="detail"></slot></strong>', '<strong>{$field}<slot name="detail"></slot><slot></slot></strong>')
+  .replace('<em slot="detail">Preset detail</em>', '<em slot="detail">Preset detail</em><input value="Preset default">')
+  .replace('{$column.field}</li>', '{$column.field}<slot of="$column" name="detail"></slot></li>');
+
+export const borrowedChildAuthor = childAuthor()
+  .replace("<main>", `<defs><state name="label" type="string" value="resolved"></state>
+    <handler name="change"><set name="label" expr:value="'changed'"></set></handler></defs>
+    <main><button type="button" on:click="change">Change</button>`)
+  .replace('label="resolved"', 'from:label="$label"');
+
+export const acceptedChildLineageCase = {
+  name: "direct presets list resolved delegate props and preserve slot ownership",
+  source: `${borrowedChildSource}\n${borrowedChildAuthor}\n<x-page></x-page>`,
+  expect: {
+    probe: `return {
+      list: qa("li").map((node) => node.textContent.trim()),
+      roots: qa("strong").map((node) => node.textContent.trim()),
+      namedSlot: qa("em").map((node) => node.closest("li, strong")?.localName),
+      defaultSlot: qa("input").map((node) => [node.closest("li, strong")?.localName, node.value]),
+      footer: q("footer").textContent.trim(),
+    };`,
+    result: {
+      list: ["direct", "resolvedPreset detail", "conditional"], roots: ["direct", "resolved", "conditional"],
+      namedSlot: ["li"], defaultSlot: [["strong", "Preset default"]], footer: "Footer",
+    },
+    after: [{
+      action: `document.querySelector("input").value = "Edited"; document.querySelector("button").click();`,
+      result: {
+        list: ["direct", "changedPreset detail", "conditional"], roots: ["direct", "changed", "conditional"],
+        namedSlot: ["li"], defaultSlot: [["strong", "Edited"]], footer: "Footer",
+      },
+    }],
+  },
+} satisfies ConformanceCase;

@@ -131,10 +131,12 @@ const readTable = (selector: string): string => `(() => {
   return read(document.querySelector(${JSON.stringify(selector)}));
 })()`;
 
-const LEFT_OUT = [
+const invalidRuntimeContent = "<p>no</p>stray";
+const RUNTIME_REJECTIONS = [
   /`x-datatable`'s default slot accepts `x-column`; this `<p>` is left out\./,
   /`x-datatable`'s default slot accepts `x-column`; this text is left out\./,
-  /`<x-column-preset>` is a preset of `x-column`.*not supported yet/,
+];
+const LEFT_OUT = [
   /`cell` has props, so its content is a `<template slot="cell">`\./,
   /HR007: <slot of name="total"> gives prop `extra`, which `x-column`'s slot `total` does not declare\./,
   /HR007: <slot of name="total"> must give prop `label`, which `x-column`'s slot `total` declares as required\./,
@@ -168,7 +170,7 @@ describe.skipIf(!enabled)("Svelte columns as markup parity", () => {
     directory = await mkdtemp(join(tmpdir(), "html-next-svelte-columns-"));
     await symlink(nodeModules, join(directory, "node_modules"), "dir");
     await mkdir(join(directory, "components"));
-    await writeFile(join(directory, "components/table.html"), source + plainSource);
+    await writeFile(join(directory, "components/table.html"), source.replace(invalidRuntimeContent, "") + plainSource);
     await writeFile(join(directory, "components/column.js"), columnController);
     await writeFile(join(directory, "components/table.js"), tableController);
     const out = join(directory, "svelte");
@@ -354,7 +356,7 @@ const target = document.querySelector("#mount")!; const app = target.hasChildNod
           // column's placed cell content as its own slot; an entry's props are the column's own.
           assert.deepEqual(((await hosts()) as { columns: unknown }[]).map((table) => table.columns), [
             [["name", "Name", 40], [null, null, null], ["name", "N", null], ["price", "P", null]],
-            [["name", null, null], [null, null, null], ["name", "W", null], ["id", "A", null], [null, "Bad", null]],
+            [["name", null, null], ["name", null, null], [null, null, null], ["name", "W", null], ["id", "A", null], [null, "Bad", null]],
           ]);
           const click = (name: string) => Promise.all([live, svelte].map((page) => page.locator(`#products .${name}`).click()));
 
@@ -390,12 +392,17 @@ const target = document.querySelector("#mount")!; const app = target.hasChildNod
           await Promise.all([live, svelte].map((page) => page.waitForFunction(`document.querySelector("#strays thead").textContent.includes("B")`)));
           await strays();
           assert.deepEqual(((await hosts()) as { columns: unknown }[])[1]!.columns,
-            [["name", null, null], [null, null, null], ["price", "W", null], ["price", "B", null], [null, "Bad", null]]);
+            [["name", null, null], ["name", null, null], [null, null, null], ["price", "W", null], ["price", "B", null], [null, "Bad", null]]);
 
           for (const pattern of LEFT_OUT) {
             assert.ok(liveWarnings.some((warning) => pattern.test(warning)), `live: ${pattern}`);
             assert.ok(svelteWarnings.some((warning) => pattern.test(warning)), `svelte: ${pattern}`);
           }
+          for (const pattern of RUNTIME_REJECTIONS) {
+            assert.ok(liveWarnings.some((warning) => pattern.test(warning)), `live: ${pattern}`);
+            assert.ok(!svelteWarnings.some((warning) => pattern.test(warning)), `svelte: ${pattern}`);
+          }
+          assert.ok(!svelteWarnings.some((warning) => /preset among accepted children/.test(warning)), svelteWarnings.join("\n"));
           assert.deepEqual(errors, []);
           assert.deepEqual(svelteWarnings.filter((warning) => /hydration/i.test(warning)), []);
         } finally {

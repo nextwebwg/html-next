@@ -74,7 +74,7 @@ const source = `<template component="x-column" status="early" summary="Column.">
       <template $if="$showId"><x-column field="id" header="T"></x-column></template>
       <template $each="column of $extra" $key="$column.key"><x-column from:field="$column.key" from:header="$column.label"></x-column></template>
     </x-datatable>
-    <x-datatable $if="$warned" from:rows="[{ id: 1, name: 'A', price: 1 }]"><x-column field="name"></x-column>stray<b>x</b></x-datatable></main></template>`;
+    <x-datatable $if="$warned" from:rows="[{ id: 1, name: 'A', price: 1 }]"><x-column field="name"></x-column></x-datatable></main></template>`;
 /** Reads the table's \`as\` list from its controller. */
 const controller = `export default function initialize(host) {
   return host.effect(() => host.root.setAttribute("data-columns", host.state.columns.map((column) => (column.header ?? column.field ?? "-") + ":" + column.span).join(",")));
@@ -475,8 +475,10 @@ export const render = (name: keyof typeof apps) => renderToString(createSSRApp({
         await step("unlead", (table) => assert.match(table, /<tfoot><tr><td><i>kept<\/i><\/td><td><\/td><td><\/td><td><\/td><\/tr><\/tfoot>/));
         await step("warn", () => {});
         const accepting = (list: readonly string[]) => [...new Set(list.filter((text) => /left out|has props/.test(text)).map((text) => text.replace(/^.*?(?=`)/, "")))].sort();
-        assert.deepEqual(accepting(warnings["compiled fresh"]!), ["`x-datatable`'s default slot accepts `x-column`; this `<b>` is left out.", "`x-datatable`'s default slot accepts `x-column`; this text is left out."]);
-        for (const [name] of others) assert.deepEqual(accepting(warnings[name]!), accepting(warnings["compiled fresh"]!), `${name} warnings`);
+        for (const [name, messages] of Object.entries(warnings)) {
+          const expected = name.startsWith("compiled ") ? [] : ["`x-datatable`'s default slot accepts `x-column`; this `<b>` is left out.", "`x-datatable`'s default slot accepts `x-column`; this text is left out."];
+          assert.deepEqual(accepting(messages), expected, `${name} warnings`);
+        }
         assert.deepEqual(errors, []);
         for (const [name, list] of Object.entries(warnings)) {
           assert.deepEqual(list.filter((text) => !text.startsWith("Feature flags ") && /hydration|mismatch|outside of the render function/i.test(text)), [], name);

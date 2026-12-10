@@ -11,8 +11,10 @@ import { sveltePlugin, svelteStyles } from "./helpers/svelte.js";
 
 import { parseComponent } from "@nextwebwg/html-next";
 import { cases, type ConformanceCase } from "../../html-next/tests/conformance/cases.js";
+import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 import { convertComponents } from "../src/index.js";
+import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
 const nodeModules = fileURLToPath(new URL("../node_modules", import.meta.url));
@@ -784,7 +786,7 @@ const regressions: readonly ConverterCase[] = [
     },
   },
 ];
-const successful: readonly ConverterCase[] = [...shared, ...regressions];
+const successful: readonly ConverterCase[] = [...shared, acceptedChildLineageCase, ...regressions];
 
 type HtmlNode = {
   readonly nodeName: string;
@@ -792,18 +794,7 @@ type HtmlNode = {
   readonly value?: string;
   readonly attrs?: readonly { readonly name: string; readonly value: string }[];
   readonly childNodes?: readonly HtmlNode[];
-  readonly sourceCodeLocation?: { readonly startOffset: number; readonly endOffset: number };
 };
-
-function scene(source: string): { readonly definition: string; readonly invocation: string } {
-  const nodes = parseFragment(source, { sourceCodeLocationInfo: true }).childNodes as readonly HtmlNode[];
-  const carrier = nodes.find((node) => node.tagName === "template" && node.attrs?.some((attribute) => attribute.name === "component"));
-  assert.ok(carrier?.sourceCodeLocation, "the shared case must contain a component definition");
-  return {
-    definition: source.slice(carrier.sourceCodeLocation.startOffset, carrier.sourceCodeLocation.endOffset),
-    invocation: source.slice(carrier.sourceCodeLocation.endOffset),
-  };
-}
 
 function consumer(invocation: string, tag: string, name: string, props: Readonly<Record<string, { readonly type: unknown }>>,
   passthrough = ""): string {
@@ -867,8 +858,8 @@ describe.skipIf(!enabled)("public Svelte converter shared conformance parity", (
 
   const prepare = async (index: number, testCase: ConverterCase, mode: "application" | "library") => {
     if (artifacts.has(`${index}:${mode}`)) return;
-    const { definition, invocation } = scene(testCase.source);
-    const parsed = parseComponent(definition, testCase.name);
+    const { definition, entryDefinition, invocation, tags } = conformanceScene(testCase.source);
+    const parsed = parseComponent(entryDefinition, testCase.name);
     const caseDirectory = join(directory, String(index), mode);
     await mkdir(caseDirectory, { recursive: true });
     const links = Object.keys(testCase.dependencies ?? {}).map((file) => `<link rel="component" href="./${file}">`).join("");
@@ -876,7 +867,7 @@ describe.skipIf(!enabled)("public Svelte converter shared conformance parity", (
     await writeFile(join(caseDirectory, "component.html"), links + definition);
     const outDirectory = join(caseDirectory, "out");
     const manifest = await convertComponents({ mode, target: "svelte", entries: ["component.html"], root: caseDirectory, outDirectory });
-    assert.equal(manifest.components.length, 1 + Object.keys(testCase.dependencies ?? {}).length);
+    assert.equal(manifest.components.length, tags.length + Object.keys(testCase.dependencies ?? {}).length);
     const component = manifest.components.find((entry) => entry.tag === parsed.contract.tag)!;
     const wrapper = join(outDirectory, "App.svelte");
     await writeFile(wrapper, `<script>import ${component.name} from "./${component.artifact}";</script>\n${consumer(invocation, parsed.contract.tag, component.name, parsed.contract.props, testCase.passthrough)}`);
@@ -922,7 +913,7 @@ describe.skipIf(!enabled)("public Svelte converter shared conformance parity", (
             const errors: string[] = [];
             const warnings: string[] = [];
             try {
-              const { definition, invocation } = scene(testCase.source);
+              const { definition, invocation } = conformanceScene(testCase.source);
               const tags = definedTags(testCase);
               const output = artifacts.get(`${index}:${mode}`)!;
               assert.equal(output.serverError, undefined, `Svelte server rendering failed: ${output.serverError}`);
