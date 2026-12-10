@@ -1170,7 +1170,9 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     const read = `${context.nativeBindingReadName}("value")`;
     const candidate = context.freshIdentifier("htmlNextOutputValue");
     const value = lowering.attribute({ kind: "id", name: candidate }, unknownValueScope(candidate), "value");
-    outputBinding = `{...((${candidate}: unknown) => ${candidate} === Symbol.for('html-next.invalid-result') ? {} : { value: ${value} })(${read} === undefined ? Symbol.for('html-next.invalid-result') : ${read}!())}`;
+    // Keep the invocation's binding available to the next root even when the output's
+    // authored value attribute wins on this arm.
+    outputBinding = `{...((${candidate}: unknown) => { if (${candidate} === Symbol.for('html-next.invalid-result')) return {}; const value = ${value}; ${context.rootBindingAttributeName}("value", value); return { value }; })(${read} === undefined ? Symbol.for('html-next.invalid-result') : ${read}!())}`;
     if (!forwards) literals.push(outputBinding);
   }
   if (root && node.name === "select" && !controlledNames.has("value") && !context.rootBindings?.includes("value")) {

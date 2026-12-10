@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Preserve a forwarded Svelte value attribute when a native component root switches from an output back to a textarea.
+
 - Expose initial selected-prop validity on Svelte delegated roots and keep later rejected writes from invalidating the accepted value.
 
 - Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.

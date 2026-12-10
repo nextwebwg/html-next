@@ -14,6 +14,7 @@ import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
 
 import { convertComponents } from "../src/index.js";
 import { formattingSource } from "../../html-next/tests/formatting-fixture.js";
+import { componentBindingsModule, componentBindingsSource, componentOptionsModule, componentOwnedModule, selectedBindingModule } from "./fixtures/component-bindings.js";
 import { coldSelectedPresetCase, selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
 import { conformanceScene } from "./helpers/conformance-scene.js";
 
@@ -47,25 +48,83 @@ async function serverHtml(outDirectory: string, name: string, source: string, pr
   return render(await serverComponent(outDirectory, name, source), { props }).body;
 }
 
-async function withMountedSvelte(out: string, name: string, props: Record<string, unknown>, probe: (document: Document, flush: () => void) => void): Promise<void> {
+async function withMountedSvelte(out: string, name: string, props: Record<string, unknown>, probe: (document: Document, flush: () => void) => void | Promise<void>, html?: string): Promise<void> {
+  const start = html === undefined ? "mount" : "hydrate";
   const bundle = await build({
-    stdin: { contents: `import { flushSync, mount } from "svelte";
+    stdin: { contents: `import { flushSync, ${start} } from "svelte";
       import Component from "./${name}.svelte";
-      flushSync(() => mount(Component, { target: document.body, props: ${JSON.stringify(props)} }));
+      flushSync(() => ${start}(Component, { target: document.body, props: ${JSON.stringify(props)} }));
       globalThis.flushSvelte = flushSync;`, resolveDir: join(out, "svelte") },
     bundle: true, write: false, platform: "browser", format: "iife",
     loader: { ".css": "empty" }, plugins: [sveltePlugin("client")],
   });
-  const { window } = new JSDOM("", { runScripts: "outside-only" });
+  const { window } = new JSDOM(html ?? "", { runScripts: "outside-only" });
   try {
     window.eval(bundle.outputFiles[0]!.text);
-    probe(window.document, () => window.eval("flushSvelte()"));
+    await probe(window.document, () => window.eval("flushSvelte()"));
   } finally {
     window.close();
   }
 }
 
 for (const mode of ["application", "library"] as const) {
+  it(`carries forwarded value attributes through Svelte native root changes in ${mode}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "html-next-svelte-root-value-"));
+    temporary.push(root);
+    await Promise.all(Object.entries({
+      "fields.html": componentBindingsSource, "fields.js": componentBindingsModule, "selected.js": selectedBindingModule,
+      "options.js": componentOptionsModule, "owned.js": componentOwnedModule,
+    }).map(([file, source]) => writeFile(join(root, file), source)));
+    const out = join(root, "out");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["fields.html"] });
+    const name = "XBoundFields";
+    const props = { id: "case" };
+    const html = await serverHtml(out, name, await readFile(join(out, "svelte", `${name}.svelte`), "utf8"), props);
+    const expectRoots = (document: Document, selected: string, tag: string, value: string, attribute: string, defaultValue: string, delegatedValue = value) => {
+      for (const [id, delegated] of [["native-switch", false], ["delegated-switch", true]] as const) {
+        const root = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLOutputElement;
+        assert.deepEqual({ tag: root.localName, selected: root.getAttribute("data-x-native-switch-prop-mode"),
+          delegated: root.getAttribute("data-x-native-delegate-prop-mode"), value: root.value,
+          attribute: root.getAttribute("value"), defaultValue: root.defaultValue },
+        { tag, selected, delegated: delegated ? selected : null, value: delegated ? delegatedValue : value, attribute, defaultValue }, id);
+      }
+    };
+    const { window } = new JSDOM(html, { runScripts: "outside-only" });
+    try {
+      expectRoots(window.document, "field", "input", "Ready", "Ready", "Ready");
+    } finally {
+      window.close();
+    }
+    for (const markup of [undefined, html]) {
+      await withMountedSvelte(out, name, props, async (document, flush) => {
+        const window = document.defaultView as Window & typeof globalThis & { fieldsHost: { state: { rootMode: string } } };
+        await new Promise<void>(resolve => window.setTimeout(resolve));
+        const choose = (selected: string) => { window.fieldsHost.state.rootMode = selected; flush(); };
+        const edit = (id: string, value: string) => {
+          const control = document.getElementById(id) as HTMLTextAreaElement | HTMLOutputElement;
+          control.value = value;
+          control.dispatchEvent(new window.Event("input", { bubbles: true }));
+          flush();
+        };
+        expectRoots(document, "field", "input", "Ready", "Field default", "Field default");
+        edit("untyped-output", "Edited");
+        choose("area");
+        expectRoots(document, "area", "textarea", "Edited", "Ready", "Area default");
+        edit("delegated-switch", "Area bridged");
+        expectRoots(document, "area", "textarea", "Area bridged", "Ready", "Area default");
+        choose("generic");
+        edit("delegated-switch", "Generic bridged");
+        expectRoots(document, "generic", "output", "Generic default", "Generic attribute", "Generic default", "Generic bridged");
+        choose("area");
+        expectRoots(document, "area", "textarea", "Generic bridged", "Generic bridged", "Area default");
+        edit("delegated-switch", "Area bridged");
+        expectRoots(document, "area", "textarea", "Area bridged", "Generic bridged", "Area default");
+        choose("field");
+        expectRoots(document, "field", "input", "Area bridged", "Field default", "Field default");
+      }, markup);
+    }
+  });
+
   it(`prepares selected Svelte preset entries before mounting in ${mode}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "html-next-svelte-selected-preset-"));
     temporary.push(root);
