@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Preserve literal Angular consumer children at the first repeated plain outlet and render fallback at later outlets, including after server rendering and hydration.
+
 - Run the manual converter corpus on the same GitHub-hosted Linux pool as required browser checks.
 
 - Build the SDK before local verification tests so Angular fixtures can resolve its published declarations in a clean checkout.
