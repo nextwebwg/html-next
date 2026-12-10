@@ -12,12 +12,12 @@ import { fail } from "./diagnostics.js";
 import { COMPONENT_LIFECYCLE_SELECTOR } from "./component-identity.js";
 import { recordInputs, restoreInstance } from "./generated-hydration.js";
 import { checkProps, registerEntry, registryRecord } from "./component-registry.js";
-import { manageIndexedLifecycle } from "./generated-lifecycle-index.js";
+import { manageIndexedLifecycle, synchronizeIndexedLifecycle } from "./generated-lifecycle-index.js";
 import { documentState, lifecycleKey, type RuntimeElement } from "./generated-lifecycle.js";
 import { ABSENT, NONCONFORMING, toAttribute, toText, truthy, type Value } from "./expression.js";
 import { isNativeEvent, isPlatformObject } from "./freeze.js";
 import { dispose, NESTED, raw, RAW } from "./keyed.js";
-import { applyBoundControlValue, controlValue, holdControl } from "./controls.js";
+import { applyBoundControlValue, controlValue, holdControl, holdProjectedFocus } from "./controls.js";
 import { initialAt } from "./state-initial.js";
 import { markProjectedRoot, stateAttributeValue } from "./component-styles.js";
 import {
@@ -665,12 +665,19 @@ export function replaceComponent(tag: string, factory: GeneratedFactory, props: 
  */
 function replaceInstances(tag: string, previous: GeneratedFactory, next: GeneratedFactory, props: readonly string[]): void {
   (replacedFactories ??= new WeakMap()).set(previous, next);
-  const roots = factoryRoots.get(previous);
+  const entries = registryRecord(document).d;
   for (const element of Array.from(document.querySelectorAll(COMPONENT_LIFECYCLE_SELECTOR))) {
     const record = (element as RuntimeElement)[lifecycleKey];
     const old = record?.h as GeneratedInstance | undefined;
-    // ponytail: the component that owns its root rebuilds; one it delegates its root to keeps its definition.
-    if (old?.S.g !== tag || old.e !== element || !element.isConnected || record!.disconnect === undefined) continue;
+    if (old?.e !== element || !element.isConnected || record!.disconnect === undefined) continue;
+    const lineage = [old, ...old.D ?? []];
+    if (!lineage.some(owner => owner.S.g === tag)) continue;
+    const owner = entries.get(old.S.g);
+    const factory = old.S.g === tag ? next : owner?.k;
+    if (typeof factory !== "function") continue;
+    const leaf = lineage.at(-1)!.S.g;
+    const rootFactory = leaf === tag ? previous : entries.get(leaf)?.k;
+    const roots = typeof rootFactory === "function" ? factoryRoots.get(rootFactory as GeneratedFactory) : undefined;
     const arm = roots?.find((candidate) => candidate[0] === element.localName);
     const empty: ArmRoot = [element.localName, {}, [], "", [], []];
     let carried = arm === undefined ? element : armElement(element, arm, empty);
@@ -684,36 +691,31 @@ function replaceInstances(tag: string, previous: GeneratedFactory, next: Generat
     }
     const output: Record<string, string> = Object.create(null);
     for (const { name, value } of carried.attributes) {
-      if (name.startsWith(`data-${tag}-`) || name === "component" || name === "data-component" || name === "data-html-next-instance") continue;
+      if (lineage.some(owner => name.startsWith(`data-${owner.S.g}-`)) || name === "component" || name === "data-component" || name === "data-html-next-instance") continue;
       if (old.F === undefined) attributes[name] = value; else output[name] = value;
     }
     const options: Record<string, unknown> = { attributes, children: [], slots: {} };
     const html: Record<string, string> = Object.create(null);
-    for (const name of props) {
+    for (const name of old.S.g === tag ? props : owner!.p) {
       const input = old.B?.i[name];
       if (input?.present !== true) continue;
       if (input.source === "html") html[name] = String(input.value);
       else options[name] = input.value;
     }
-    for (const [node, slot] of old.J ?? []) {
+    const projection = old.J?.map(([node, slot]): [Node, string] => [currentProjectedRoot(node), slot]);
+    for (const [node, slot] of projection ?? []) {
       if (slot === "") (options.children as Node[]).push(node);
       else ((options.slots as Record<string, Node[]>)[slot] ??= []).push(node);
     }
-    const rendered = renderedHandles(element, old);
+    const rendered = renderedHandles(element, projection);
+    const restoreFocus = holdProjectedFocus(element, projection?.map(([node]) => node) ?? []);
     documentState(document).lifecycle!.remove(element, record!);
-    const root = next(options, html);
+    const root = (factory as GeneratedFactory)(options, html);
     for (const [name, value] of Object.entries(output)) {
       const own = name === "class" || name === "style" ? root.getAttribute(name) : null;
       root.setAttribute(name, own === null || own === "" ? value : own + (name === "class" ? " " : "; ") + value);
     }
     const handle = (root as RuntimeElement)[lifecycleKey]!.h as GeneratedInstance;
-    carryState(old, handle);
-    // Each component instance the template renders, at any depth, keeps its state too: the new
-    // template's nth instance of a tag takes the state of the old template's nth instance of it.
-    for (const [name, handles] of renderedHandles(root, handle)) handles.forEach((each, index) => {
-      const from = rendered.get(name)?.[index];
-      if (from !== undefined) carryState(from, each);
-    });
     element.replaceWith(root);
     follows(element, root);
     (element as Element & { [replacedKey]?: unknown })[replacedKey] = handle;
@@ -726,16 +728,31 @@ function replaceInstances(tag: string, previous: GeneratedFactory, next: Generat
       holder.e = root;
       notifyPropertySet(holder, "e", was, root, undefined);
     }
+    // Complete this replacement's connection change before carrying state. Projected roots that
+    // moved remain connected and their lifecycle records stay active.
+    for (const descendant of element.querySelectorAll(COMPONENT_LIFECYCLE_SELECTOR)) synchronizeIndexedLifecycle(descendant);
+    synchronizeIndexedLifecycle(root);
+    for (const descendant of root.querySelectorAll(COMPONENT_LIFECYCLE_SELECTOR)) synchronizeIndexedLifecycle(descendant);
+    for (const target of [handle, ...handle.D ?? []]) {
+      const before = lineage.find(source => source.S.g === target.S.g);
+      if (before !== undefined) carryState(before, target);
+    }
+    // At each depth the new template's nth instance of a tag takes the old one's state.
+    for (const [name, handles] of renderedHandles(root, handle.J)) handles.forEach((each, index) => {
+      const from = rendered.get(name)?.[index];
+      if (from !== undefined) carryState(from, each);
+    });
+    restoreFocus?.();
   }
 }
 
 /** The handles of the component instances `owner`'s template renders under `root`, at any depth and by tag in tree order; not those projected into it. */
-function renderedHandles(root: Element, owner: GeneratedInstance): Map<string, GeneratedInstance[]> {
+function renderedHandles(root: Element, projection: Projection | undefined): Map<string, GeneratedInstance[]> {
   const rendered = new Map<string, GeneratedInstance[]>();
   for (const element of Array.from(root.querySelectorAll(COMPONENT_LIFECYCLE_SELECTOR))) {
     const handle = (element as RuntimeElement)[lifecycleKey]?.h as GeneratedInstance | undefined;
-    if (handle?.e !== element || owner.J?.some(([node]) => node.contains(element)) === true) continue;
-    rendered.set(handle.S.g, [...rendered.get(handle.S.g) ?? [], handle]);
+    if (handle?.e !== element || projection?.some(([node]) => node.contains(element)) === true) continue;
+    for (const instance of [handle, ...handle.D ?? []]) rendered.set(instance.S.g, [...rendered.get(instance.S.g) ?? [], instance]);
   }
   return rendered;
 }
@@ -1660,6 +1677,12 @@ function follows(previous: Node, root: Node): void {
   entry[0] = root;
   projectedEntries.set(root, entry);
   markProjectedRoot(root);
+}
+
+/** A forwarding root may still record the invocation whose latest projection entry followed its root. */
+function currentProjectedRoot(node: Node): Node {
+  for (let next = projectedEntries.get(node)?.[0]; next !== undefined && next !== node; next = projectedEntries.get(node)?.[0]) node = next;
+  return node;
 }
 
 /**

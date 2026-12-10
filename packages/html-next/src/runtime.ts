@@ -11,7 +11,7 @@ import { DataResource } from "./data.js";
 import { parseDuration } from "./duration.js";
 import { fail, HtmlDiagnosticAggregateError, HtmlDiagnosticError } from "./diagnostics.js";
 import { checkDefinable, checkProps, domError, registerEntry, registryRecord, type PropChannel } from "./component-registry.js";
-import { applyBoundControlValue, controlValue, holdControl } from "./controls.js";
+import { applyBoundControlValue, controlValue, holdControl, holdProjectedFocus } from "./controls.js";
 import { initialAt } from "./state-initial.js";
 import { eventPasses } from "./event-filter.js";
 import { isPlatformObject } from "./freeze.js";
@@ -660,6 +660,7 @@ function replaceInstances(root: Document, registry: DocumentRegistry, tag: strin
       else props[name] = input.value;
     }
     const rendered = renderedInstances(previous, element);
+    const restoreFocus = holdProjectedFocus(element, previous.projection?.nodes ?? []);
     documentState(root).release?.(element);
     disconnectRuntimeInstance(previous);
     element.replaceWith(invocation);
@@ -694,6 +695,7 @@ function replaceInstances(root: Document, registry: DocumentRegistry, tag: strin
       const old = before.get(tag)?.[index];
       if (old !== undefined) carryState(old, instance);
     });
+    restoreFocus?.();
   }
 }
 
@@ -793,7 +795,7 @@ function createInstance(root: Document, tag: string, props: Readonly<Record<stri
     lowerRenderedComponents(root, registry, prepared);
     // The props are the instance's explicit input, as a framework attachment's are.
     applyComponentProps(prepared[0]!.instance, props);
-    const element = prepared[0]!.host ?? prepared[0]!.nativeRoot;
+    const element = prepared[0]!.instance.element!;
     element.remove();
     return element;
   } finally {

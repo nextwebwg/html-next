@@ -10,7 +10,7 @@ import { afterEach, describe, it, vi } from "vitest";
 
 import { generateComponent } from "../src/generate.js";
 import { parseComponent } from "../src/source-parser.js";
-import { hotReplacementFiles, hotReplacementResult } from "./hot-replacement.js";
+import { delegatedReplacement, delegatedReplacementResult, hotReplacementFiles, hotReplacementResult, runDelegatedReplacement } from "./hot-replacement.js";
 
 /**
  * componentRegistry (https://nextwebwg.org/declarative-components/javascript#component-registry):
@@ -51,6 +51,15 @@ function carrier(document: Document, html: string): HTMLTemplateElement {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+function assertDelegatedReplacement(result: Awaited<ReturnType<typeof runDelegatedReplacement>>): void {
+  const { scroll, controlScroll: _controlScroll, templateSelection: _templateSelection, blur: _blur, ...replaced } = result.replaced;
+  assert.deepEqual(result.before, { text: "one / 7 / 1", focused: true, scroll });
+  assert.deepEqual(replaced, delegatedReplacementResult);
+  assert.equal(result.text, "two / 7 / 2");
+  assert.equal(result.clicks, "2");
+  assert.equal(result.oldCount, 1);
+}
+
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try { await promise; } catch (error) { return error; }
   assert.fail("expected a rejection");
@@ -70,6 +79,17 @@ afterEach(() => {
 });
 
 describe("componentRegistry in the live runtime", () => {
+  it.each(["define", "discover"] as const)("replaces a live delegated leaf through %s and rebinds the outer owner", async (mode) => {
+    const { document, registry, runtime } = await live();
+    for (const html of [delegatedReplacement.control, delegatedReplacement.before, delegatedReplacement.outer, delegatedReplacement.page]) registry.define(carrier(document, html));
+    const result = await runDelegatedReplacement(registry, runtime.getComponentHost, () => {
+      const replacement = carrier(document, delegatedReplacement.after);
+      if (mode === "define") registry.define(replacement);
+      else document.body.append(replacement);
+    });
+    assertDelegatedReplacement(result);
+  });
+
   it("defines from a carrier, gets the definition, and resolves whenDefined with it", async () => {
     const { document, registry } = await live();
     const { define, get, whenDefined } = registry;
@@ -308,6 +328,18 @@ describe("componentRegistry with compiled Vanilla modules", () => {
       await import(url("first.js"));
       const { run } = await import(url("scenario.js")) as { run: (replace: () => Promise<unknown>) => Promise<unknown> };
       assert.deepEqual(await run(() => import(url("second.js"))), hotReplacementResult);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  it("replaces a compiled delegated leaf and rebinds the outer owner", async () => {
+    stubWindow();
+    const directory = await mkdtemp(join(tmpdir(), "html-next-hot-delegated-"));
+    try {
+      for (const [path, text] of Object.entries(await hotReplacementFiles(true))) await writeFile(join(directory, path), text);
+      const url = (path: string) => pathToFileURL(join(directory, path)).href;
+      await import(url("first.js"));
+      const { run } = await import(url("scenario.js")) as { run: (replace: () => Promise<unknown>) => ReturnType<typeof runDelegatedReplacement> };
+      assertDelegatedReplacement(await run(() => import(url("second.js"))));
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 

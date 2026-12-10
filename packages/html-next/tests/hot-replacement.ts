@@ -26,6 +26,99 @@ const after = panel(`<article $attributes class:panel2="true"><h3>{$title}: {$co
 const outer = `<template component="ui-outer"><defs><state name="label" type="string" value="one"></state></defs>
   <div><ui-panel id="p" class="mine" from:title="$label"><x-count data-slotted=""></x-count></ui-panel></div></template>`;
 
+const replacementProps = '<prop name="label" type="string" default="one">Label.</prop><prop name="values" type="list(number)" default="[0]">Values.</prop>';
+const leaf = (tag: string, attributes: string): string => `<template component="x-replace-leaf"><defs>${replacementProps}
+  <state name="count" type="integer" value="0"></state><state name="disconnects" type="integer" value="0"></state>
+  <handler name="bump"><set name="count" expr:value="$count + 1"></set></handler>
+  <handler name="initialize"><set name="count" expr:value="100"></set></handler>
+  <handler name="dispose"><set name="disconnects" expr:value="$disconnects + 1"></set></handler></defs>
+  <${tag} ${attributes} on:disconnect="dispose"><output>{$label} / {$values[0]} / {$count}</output>
+    <button type="button" data-bump on:click="bump">Bump</button><input data-owned value="template"><slot></slot></${tag}></template>`;
+export const delegatedReplacement = {
+  before: leaf("section", 'title="Old template"'),
+  after: leaf("article", 'class="new-template" on:connect="initialize"'),
+  control: `<template component="x-replace-control"><defs>
+    <state name="connected" type="integer" value="0"></state><state name="disconnected" type="integer" value="0"></state>
+    <handler name="connect"><set name="connected" expr:value="$connected + 1"></set></handler>
+    <handler name="disconnect"><set name="disconnected" expr:value="$disconnected + 1"></set></handler></defs>
+    <span data-control on:connect="connect" on:disconnect="disconnect"><slot></slot></span></template>`,
+  outer: `<template component="x-replace-outer"><defs>${replacementProps}<state name="visits" type="integer" value="0"></state></defs>
+    <x-replace-leaf from:label="$label" from:values="$values"><slot></slot></x-replace-leaf></template>`,
+  page: `<template component="x-replace-page"><defs><state name="label" type="string" value="one"></state>
+    <state name="clicks" type="integer" value="0"></state>
+    <handler name="rename"><set name="label" expr:value="'two'"></set></handler>
+    <handler name="click"><set name="clicks" expr:value="$clicks + 1"></set></handler></defs>
+    <div><button type="button" data-rename on:click="rename">Rename</button><x-replace-outer id="replacement" from:label="$label" on:click="click">
+      <x-replace-control><input data-projected value="authored"></x-replace-control></x-replace-outer><output data-clicks>{$clicks}</output></div></template>`,
+};
+
+type ReplacementRegistry = Pick<typeof import("../src/component-registry.js").componentRegistry, "create" | "update">;
+type ReplacementHost = (root: Element, tag?: string) => { readonly state: Record<string, unknown> } | undefined;
+
+/** One probe for live registration and compiled module re-evaluation, in jsdom and in browsers. */
+export async function runDelegatedReplacement(
+  registry: ReplacementRegistry, host: ReplacementHost, replace: () => Promise<unknown> | void, focusOwned = false,
+) {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const page = registry.create("x-replace-page");
+  document.querySelector("main")!.append(page);
+  const detached = registry.create("x-replace-outer");
+  await settle();
+  const old = page.querySelector("#replacement")!;
+  const oldLeaf = host(old, "x-replace-leaf")!;
+  const oldButton = old.querySelector<HTMLButtonElement>("[data-bump]")!;
+  const projected = old.querySelector<HTMLInputElement>("[data-projected]")!;
+  const control = old.querySelector("[data-control]")!;
+  const controlHost = host(control)!;
+  const template = old.querySelector<HTMLInputElement>("[data-owned]")!;
+  old.setAttribute("data-external", "kept");
+  oldButton.click();
+  host(old)!.state.visits = 4;
+  registry.update(old, { values: [7, 8] });
+  await settle();
+  const input = focusOwned ? template : projected;
+  input.value = "edited";
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(1, 4, "backward");
+  input.style.width = "3ch";
+  input.scrollLeft = 2;
+  const initialControlScroll = input.scrollLeft;
+  const blur: string[] = [];
+  input.addEventListener("blur", () => blur.push("blur"));
+  input.addEventListener("focusout", () => blur.push("focusout"));
+  const before = { text: old.querySelector("output")!.textContent, focused: document.activeElement === input, scroll: window.scrollY };
+  await replace();
+  await settle();
+  const root = page.querySelector("#replacement")!;
+  const replacement = root.querySelector<HTMLInputElement>("[data-owned]")!;
+  const replaced = {
+    changed: root !== old && !old.isConnected, tag: root.localName, title: root.getAttribute("title"), lineage: root.getAttribute("component"),
+    text: root.querySelector("output")?.textContent, visits: host(root)?.state.visits, external: root.getAttribute("data-external"),
+    projected: root.querySelector("[data-projected]") === projected, projectedValue: projected.value,
+    projectedOwner: root.querySelector("[data-control]") === control,
+    projectedLifecycle: [controlHost.state.connected, controlHost.state.disconnected],
+    focused: document.activeElement === input ? "original" : document.activeElement === replacement ? "replacement" : document.activeElement?.localName,
+    selection: [projected.selectionStart, projected.selectionEnd, projected.selectionDirection],
+    templateReplaced: replacement !== template, templateValue: replacement.value,
+    templateSelection: [template, replacement].map(node => [node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    scroll: window.scrollY, controlScroll: [initialControlScroll, input.scrollLeft, replacement.scrollLeft], blur,
+    disconnected: oldLeaf.state.disconnects, detached: detached.localName, registered: registry.create("x-replace-outer").localName,
+  };
+  oldButton.click();
+  root.querySelector<HTMLButtonElement>("[data-bump]")!.click();
+  page.querySelector<HTMLButtonElement>("[data-rename]")!.click();
+  await settle();
+  return { before, replaced, text: root.querySelector("output")?.textContent, clicks: page.querySelector("[data-clicks]")?.textContent, oldCount: oldLeaf.state.count };
+}
+
+export const delegatedReplacementResult = {
+  changed: true, tag: "article", title: null, lineage: "x-replace-outer x-replace-leaf",
+  text: "one / 7 / 1", visits: 4, external: "kept", projected: true, projectedValue: "edited", focused: "original",
+  projectedOwner: true, projectedLifecycle: [1, 0],
+  selection: [1, 4, "backward"], templateReplaced: true, templateValue: "template",
+  disconnected: 1, detached: "section", registered: "article",
+};
+
 const scenario = `import { createUiOuter } from "./outer.js";
 import { generatedHost } from "@nextwebwg/html-next/generated-runtime";
 export async function run(replace) {
@@ -56,15 +149,21 @@ export async function run(replace) {
 `;
 
 /** The scenario's modules, by URL path. */
-export async function hotReplacementFiles(): Promise<Record<string, string>> {
-  const definitions = { count: parseComponent(count, "https://hot.example/count.html"), panel: parseComponent(before, "https://hot.example/panel.html"),
-    after: parseComponent(after, "https://hot.example/panel.html"), outer: parseComponent(outer, "https://hot.example/outer.html") };
-  const invocations = new Map([["x-count", { module: "./count.js", definition: definitions.count }], ["ui-panel", { module: "./panel.js", definition: definitions.panel }]]);
-  const vanilla = (definition: typeof definitions.count) => generateComponent(definition, { invocations, hot: true })
+export async function hotReplacementFiles(delegated = false): Promise<Record<string, string>> {
+  const inputs = delegated ? { leaf: delegatedReplacement.before, outer: delegatedReplacement.outer, page: delegatedReplacement.page, control: delegatedReplacement.control }
+    : { count, panel: before, outer };
+  const definitions = Object.entries(inputs).map(([name, html]) => [name, parseComponent(html, `https://hot.example/${name}.html`)] as const);
+  const invocations = new Map(definitions.map(([name, definition]) => [definition.contract.tag, { module: `./${name}.js`, definition }]));
+  const vanilla = (definition: ReturnType<typeof parseComponent>) => generateComponent(definition, { invocations, hot: true })
     .find((artifact) => artifact.path.startsWith("vanilla/") && artifact.path.endsWith(".js"))!.content;
+  const updated = parseComponent(delegated ? delegatedReplacement.after : after, delegated ? "https://hot.example/leaf.html" : "https://hot.example/panel.html");
   const modules: Record<string, string> = {
-    "count.js": vanilla(definitions.count), "panel.js": vanilla(definitions.panel), "panel2.js": vanilla(definitions.after), "outer.js": vanilla(definitions.outer),
-    "first.js": 'import "./outer.js";', "second.js": 'import "./panel2.js";', "scenario.js": scenario,
+    ...Object.fromEntries(definitions.map(([name, definition]) => [`${name}.js`, vanilla(definition)])),
+    "replacement.js": vanilla(updated),
+    "first.js": delegated ? 'import "./page.js";' : 'import "./outer.js";', "second.js": 'import "./replacement.js";',
+    "scenario.js": delegated ? `import { componentRegistry, generatedHost } from "@nextwebwg/html-next/generated-runtime";
+      export const probe = ${runDelegatedReplacement.toString()};
+      export const run = (replace, focusOwned) => probe(componentRegistry, generatedHost, replace, focusOwned);` : scenario,
   };
   const result = await build({
     entryPoints: ["first.js", "second.js", "scenario.js"], outdir: "/out", entryNames: "[name]", splitting: true,

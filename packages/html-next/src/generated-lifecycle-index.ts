@@ -20,6 +20,17 @@ import {
 // ponytail: `synchronize` and the walk repeat the generated coordinator's; sharing them as top-level
 // helpers grows other generated output (7 B gzip on prop-button). A direct-extend graph that also
 // holds older direct output with a lifecycle bundles both (~180 B gzip) until M3 routes that output here.
+export function synchronizeIndexedLifecycle(element: Element): void {
+  const record = (element as RuntimeElement)[lifecycleKey];
+  if (record === undefined) return;
+  if (element.isConnected && record.disconnect === undefined) {
+    record.disconnect = record.connect(element);
+  } else if (!element.isConnected && record.disconnect !== undefined) {
+    record.disconnect();
+    record.disconnect = undefined;
+  }
+}
+
 function indexedCoordinatorFor(root: Document) {
   const state = documentState(root);
   const installed = state.lifecycle;
@@ -31,16 +42,6 @@ function indexedCoordinatorFor(root: Document) {
    */
   const roots = new Set<WeakRef<ManagedComponentLifecycle>>();
   const collected = new FinalizationRegistry<WeakRef<ManagedComponentLifecycle>>((reference) => roots.delete(reference));
-  const synchronize = (element: Element): void => {
-    const record = (element as RuntimeElement)[lifecycleKey];
-    if (record === undefined) return;
-    if (element.isConnected && record.disconnect === undefined) {
-      record.disconnect = record.connect(element);
-    } else if (!element.isConnected && record.disconnect !== undefined) {
-      record.disconnect();
-      record.disconnect = undefined;
-    }
-  };
   /** Whether the walk below reaches `element` from this batch: the same light-DOM scope. */
   const reaches = (mutations: readonly MutationRecord[], element: Element): boolean => {
     const within = (nodes: NodeList): boolean => {
@@ -67,7 +68,7 @@ function indexedCoordinatorFor(root: Document) {
         }
       }
       if (!several) {
-        if (next !== undefined) synchronize(next);
+        if (next !== undefined) synchronizeIndexedLifecycle(next);
         return;
       }
     }
@@ -88,7 +89,7 @@ function indexedCoordinatorFor(root: Document) {
       visit(mutation.addedNodes);
       visit(mutation.removedNodes);
     }
-    for (const element of changed) synchronize(element);
+    for (const element of changed) synchronizeIndexedLifecycle(element);
   });
   return state.lifecycle = {
     add(element, record) {
@@ -101,7 +102,7 @@ function indexedCoordinatorFor(root: Document) {
       record.element = element;
       collected.register(record, record.w = new WeakRef(record));
       roots.add(record.w);
-      synchronize(element);
+      synchronizeIndexedLifecycle(element);
     },
     remove(element, record) {
       const target = element as RuntimeElement;

@@ -7,7 +7,7 @@ import { chromium, firefox, webkit, type Browser } from "playwright";
 
 import { generateComponent } from "../src/generate.js";
 import { parseComponent } from "../src/source-parser.js";
-import { hotReplacementFiles, hotReplacementResult } from "./hot-replacement.js";
+import { delegatedReplacement, delegatedReplacementResult, hotReplacementFiles, hotReplacementResult, type runDelegatedReplacement } from "./hot-replacement.js";
 
 /**
  * componentRegistry (https://nextwebwg.org/declarative-components/javascript#component-registry) in
@@ -74,6 +74,8 @@ describe.skipIf(!enabled)("componentRegistry across bundles", () => {
       </script></body>`;
     // A compiled page whose panel module is evaluated again with a changed template.
     for (const [path, text] of Object.entries(await hotReplacementFiles())) files[path] = text;
+    for (const [path, text] of Object.entries(await hotReplacementFiles(true))) files[`/delegated${path}`] = text;
+    files["/delegated/live.js"] = await bundle('export { componentRegistry, getComponentHost, observeDocument } from "./live.ts";');
     files["/hot.html"] = "<!doctype html><body><main></main></body>";
     files["/compiled-lists.html"] = `<!doctype html><body><main></main>${listScript}</body>`;
     files["/"] = `<!doctype html><head><link rel="component" href="/callout.html"></head><body><main></main><script type="module">
@@ -327,6 +329,59 @@ describe.skipIf(!enabled)("componentRegistry across bundles", () => {
         assert.deepEqual(live, { replaced: true, text: "Replaced 3 4", controller: "inline", carrier: true });
         assert.deepEqual(errors, []);
         await page.close();
+      });
+
+      it.each(["define", "discover", "compiled"] as const)("replaces a delegated leaf through %s", async (mode) => {
+        const page = await browser.newPage();
+        try {
+          await page.route("https://registry.example/**", (route) => {
+            const path = new URL(route.request().url()).pathname;
+            return route.fulfill({ contentType: path.endsWith(".js") ? "text/javascript" : "text/html", body: files[path]! });
+          });
+          for (const focusOwned of [false, true]) {
+            await page.goto("https://registry.example/hot.html");
+            const result = await page.evaluate(`(async () => {
+              document.body.style.cssText = "padding-top: 130px; min-height: 200vh; overflow-anchor: none";
+              window.scrollTo(0, 100);
+              const { probe, run } = await import("/delegated/scenario.js");
+              if (${mode === "compiled"}) {
+                await import("/delegated/first.js");
+                return run(() => import("/delegated/second.js"), ${focusOwned});
+              }
+              const { componentRegistry: registry, getComponentHost, observeDocument } = await import("/delegated/live.js");
+              observeDocument();
+              const source = ${JSON.stringify(delegatedReplacement)};
+              const carrier = (html) => {
+                const fragment = document.createElement("template");
+                fragment.innerHTML = html;
+                return fragment.content.firstElementChild;
+              };
+              for (const definition of [source.control, source.before, source.outer, source.page]) registry.define(carrier(definition));
+              return probe(registry, getComponentHost, () => {
+                const next = carrier(source.after);
+                if (${mode === "define"}) registry.define(next);
+                else document.body.append(next);
+              }, ${focusOwned});
+            })()`) as Awaited<ReturnType<typeof runDelegatedReplacement>>;
+            const { focused, projectedValue, selection, templateSelection, scroll, controlScroll, blur, ...replaced } = result.replaced;
+            const { focused: expectedFocus, projectedValue: expectedValue, selection: expectedSelection, ...expected } = delegatedReplacementResult;
+            assert.deepEqual(replaced, expected);
+            assert.equal(result.before.focused, true);
+            assert.equal(result.before.text, "one / 7 / 1");
+            assert.equal(scroll, result.before.scroll);
+            assert.equal(result.text, "two / 7 / 2");
+            assert.equal(result.clicks, "2");
+            assert.equal(result.oldCount, 1);
+            if (focusOwned) {
+              assert.equal(projectedValue, "authored");
+              assert.notEqual(focused, "original");
+            } else {
+              assert.deepEqual([focused, projectedValue, selection], [expectedFocus, expectedValue, expectedSelection]);
+            }
+            console.log(JSON.stringify({ engine: engine.name(), version: browser.version(), mode, focus: focusOwned ? "template" : "projected",
+              focused, selection: focusOwned ? templateSelection : selection, scroll, controlScroll, blur }));
+          }
+        } finally { await page.close(); }
       });
     });
   }

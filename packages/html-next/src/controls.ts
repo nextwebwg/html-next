@@ -2,6 +2,23 @@
 
 import { truthy, type Value } from "./expression.js";
 
+/** Keep focus on a projected node that a definition replacement moves to a new root. */
+export function holdProjectedFocus(root: Element, projection: readonly Node[]): (() => void) | undefined {
+  const document = root.ownerDocument;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement || active instanceof SVGElement) || !root.contains(active) || !projection.some(node => node.contains(active))) return undefined;
+  const input = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active : undefined;
+  const selection = input === undefined ? undefined : [input.selectionStart, input.selectionEnd, input.selectionDirection] as const;
+  return () => {
+    // A lifecycle handler may have selected another focus target while the root was replaced.
+    if (!active.isConnected || document.activeElement !== document.body && document.activeElement !== null) return;
+    active.focus({ preventScroll: true });
+    if (document.activeElement === active && input?.selectionStart != null && selection !== undefined && selection[0] !== null && selection[1] !== null) {
+      input.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+    }
+  };
+}
+
 /** What a bound control holds: checkedness, a number, the selected values, or its value. */
 export function controlValue(element: Element): Value {
   if (element instanceof HTMLInputElement) {

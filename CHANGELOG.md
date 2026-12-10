@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Rebuild connected native owners when a delegated definition changes, preserving projected controls, compatible state and parent bindings.
+
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
 
 - Report authored children that a receiving slot rejects when checking or building a component graph.
