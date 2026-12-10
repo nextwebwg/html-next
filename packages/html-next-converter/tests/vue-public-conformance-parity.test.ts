@@ -12,13 +12,15 @@ import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } 
 
 import { cases } from "../../html-next/tests/conformance/cases.js";
 import { convertComponents, type ConversionGraph } from "../src/index.js";
+import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
+import { conformanceScene } from "./helpers/conformance-scene.js";
 import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
 const nodeModulesPath = new URL("../../html-next/node_modules", import.meta.url).pathname;
 const livePath = new URL("../../html-next/src/live.ts", import.meta.url).pathname;
 const baseStyle = "<style>html { color-scheme: light; } body { margin: 8px; font: 16px/1.4 Arial, sans-serif; }</style>";
-const successful = cases.filter((testCase) => "probe" in testCase.expect);
+const successful = [...cases.filter((testCase) => "probe" in testCase.expect), acceptedChildLineageCase];
 
 type HtmlNode = {
   readonly nodeName: string;
@@ -26,18 +28,7 @@ type HtmlNode = {
   readonly value?: string;
   readonly attrs?: readonly { readonly name: string; readonly value: string }[];
   readonly childNodes?: readonly HtmlNode[];
-  readonly sourceCodeLocation?: { readonly startOffset: number; readonly endOffset: number };
 };
-
-function scene(source: string): { readonly definition: string; readonly invocation: string } {
-  const nodes = parseFragment(source, { sourceCodeLocationInfo: true }).childNodes as readonly HtmlNode[];
-  const carrier = nodes.find((node) => node.tagName === "template" && node.attrs?.some((attribute) => attribute.name === "component"));
-  assert.ok(carrier?.sourceCodeLocation, "the shared case must contain a component definition");
-  return {
-    definition: source.slice(carrier.sourceCodeLocation.startOffset, carrier.sourceCodeLocation.endOffset),
-    invocation: source.slice(carrier.sourceCodeLocation.endOffset),
-  };
-}
 
 function consumer(invocation: string, tag: string, componentName: string, props: Readonly<Record<string, { readonly type: unknown }>>): string {
   const nodes = parseFragment(invocation).childNodes as readonly HtmlNode[];
@@ -105,42 +96,46 @@ describe.skipIf(!enabled)("public Vue converter shared conformance parity", () =
     await build({ entryPoints: [livePath], outfile: liveBundle, bundle: true, format: "iife", globalName: "HtmlRuntime", platform: "browser", target: ["es2022"] });
 
     for (const [index, testCase] of successful.entries()) {
-      const { definition, invocation } = scene(testCase.source);
-      const parsedDefinition = parseComponent(definition, testCase.name);
+      const { definition, entryDefinition, invocation, tags } = conformanceScene(testCase.source);
+      const parsedDefinition = parseComponent(entryDefinition, testCase.name);
       for (const mode of ["application", "library"] as const) {
         const caseDirectory = join(directory, String(index), mode);
         await mkdir(caseDirectory, { recursive: true });
         await writeFile(join(caseDirectory, "component.html"), definition);
         const outDirectory = join(caseDirectory, "out");
         const manifest = await convertComponents({ mode, target: "vue", entries: ["component.html"], root: caseDirectory, outDirectory });
-        assert.deepEqual(manifest.components.map((component) => component.tag), [parsedDefinition.contract.tag]);
+        assert.deepEqual(manifest.components.map((component) => component.tag).sort(), [...tags].sort());
         assert.equal(manifest.output.entry, `vue/${mode === "application" ? "application" : "index"}.ts`);
-        const component = manifest.components[0]!;
-        const file = join(outDirectory, component.artifact);
-        const parsed = parseVue(await readFile(file, "utf8"), { filename: file });
-        assert.deepEqual(parsed.errors, []);
+        const component = manifest.components.find(({ tag }) => tag === parsedDefinition.contract.tag)!;
         const scopeId = `data-v-public-${index}-${mode}`;
-        await writeFile(file.replace(/\.vue$/, ".ts"), compileScript(parsed.descriptor, { id: scopeId, inlineTemplate: true }).content);
-        const serverScript = compileScript(parsed.descriptor, { id: scopeId });
-        const serverTemplate = compileTemplate({
-          source: parsed.descriptor.template!.content,
-          filename: file,
-          id: scopeId,
-          ssr: true,
-          ssrCssVars: [],
-          scoped: parsed.descriptor.styles.some((style) => style.scoped === true),
-          compilerOptions: { bindingMetadata: serverScript.bindings ?? {} },
-        });
-        assert.deepEqual(serverTemplate.errors, [], `Vue SSR compilation failed for ${testCase.name}`);
-        await writeFile(file.replace(/\.vue$/, ".ssr.ts"), `${serverScript.content.replace("export default", "const Component =")}
+        const styles: string[] = [];
+        for (const generated of manifest.components) {
+          const file = join(outDirectory, generated.artifact);
+          const parsed = parseVue(await readFile(file, "utf8"), { filename: file });
+          assert.deepEqual(parsed.errors, []);
+          const id = generated.tag === component.tag ? scopeId : `${scopeId}-${generated.tag}`;
+          await writeFile(file.replace(/\.vue$/, ".ts"), compileScript(parsed.descriptor, { id, inlineTemplate: true }).content);
+          const serverScript = compileScript(parsed.descriptor, { id });
+          const serverTemplate = compileTemplate({
+            source: parsed.descriptor.template!.content,
+            filename: file,
+            id,
+            ssr: true,
+            ssrCssVars: [],
+            scoped: parsed.descriptor.styles.some((style) => style.scoped === true),
+            compilerOptions: { bindingMetadata: serverScript.bindings ?? {} },
+          });
+          assert.deepEqual(serverTemplate.errors, [], `Vue SSR compilation failed for ${testCase.name}`);
+          await writeFile(file.replace(/\.vue$/, ".ssr.ts"), `${serverScript.content.replace("export default", "const Component =")}
 ${serverTemplate.code}
 export default Object.assign(Component, { ssrRender });
 `);
-        const styles = parsed.descriptor.styles.map((style) => {
-          const compiled = compileStyle({ source: style.content, filename: file, id: scopeId, scoped: style.scoped === true });
-          assert.deepEqual(compiled.errors, []);
-          return compiled.code;
-        });
+          styles.push(...parsed.descriptor.styles.map((style) => {
+            const compiled = compileStyle({ source: style.content, filename: file, id, scoped: style.scoped === true });
+            assert.deepEqual(compiled.errors, []);
+            return compiled.code;
+          }));
+        }
         const entry = join(outDirectory, "entry.ts");
         const bundle = join(outDirectory, "vue.js");
         await writeFile(entry, `import { createApp, createSSRApp, h } from "vue";
@@ -188,7 +183,7 @@ export const render = () => renderToString(createSSRApp({ render: () => ${consum
             const errors: string[] = [];
             const warnings: string[] = [];
             try {
-              const { definition, invocation } = scene(testCase.source);
+              const { definition, invocation } = conformanceScene(testCase.source);
               const output = artifacts.get(`${index}:${mode}`)!;
               for (const page of [live, vue, hydrated]) page.on("pageerror", (error) => errors.push(error.message));
               hydrated.on("console", (message) => { if (message.type() === "warning") warnings.push(message.text()); });

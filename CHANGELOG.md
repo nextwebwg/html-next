@@ -8,6 +8,12 @@
 
 - Rebuild connected native owners when a delegated definition changes, preserving projected controls, compatible state and parent bindings.
 
+- Include single-hop Svelte presets in accepted-child lists when their delegate bindings read declared props and their named slot content is static.
+
+- Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
+
+- Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
+
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
 
 - Report authored children that a receiving slot rejects when checking or building a component graph.
@@ -15,6 +21,8 @@
 - Preserve literal Angular consumer children at the first repeated plain outlet and render fallback at later outlets, including after server rendering and hydration.
 
 - Run the manual converter corpus on the same GitHub-hosted Linux pool as required browser checks.
+
+- Place implicit Svelte consumer children at the first repeated plain outlet and show fallback at later outlets.
 
 - Build the SDK before local verification tests so Angular fixtures can resolve its published declarations in a clean checkout.
 

@@ -73,14 +73,16 @@ const warnings = `<link rel="component" href="./column.html"><link rel="componen
 <template component="x-column-preset"><x-column field="name"></x-column></template>
 <template component="page-warnings"><section><x-datatable rows='[{"id":1,"name":"A","price":1}]'><x-column field="name"></x-column><x-colum></x-colum>stray<x-column-preset></x-column-preset>
   <x-column><span slot="cell">plain</span></x-column></x-datatable></section></template>`;
+const invalidRuntimeContent = "<x-colum></x-colum>stray";
 // The controller reads the entries through host.state.
 const controller = `export default function (host) { host.effect(() => { host.root.dataset.columns = Array.from(host.state.columns, (entry) => entry.header ?? entry.field ?? "-").join(); }); }`;
 const files: Readonly<Record<string, string>> = { "table.js": controller, "column.html": column, "table.html": table, "badge.html": badge, "products.html": products, "warnings.html": warnings,
   ...plainSlotFiles, "plain.html": `${dynamicPlainSource}${repeatedPlainSource}<template component="x-plain-page"><main>${plainSlotInvocations}<x-moving-page></x-moving-page><x-repeat-page></x-repeat-page></main></template>` };
-const WARNED = [
+const RUNTIME_REJECTIONS = [
   /`x-datatable`'s default slot accepts `x-column`; this `<x-colum>` is left out\./,
   /`x-datatable`'s default slot accepts `x-column`; this text is left out\./,
-  /`<x-column-preset>` is a preset of `x-column`.*not supported yet/,
+];
+const WARNED = [
   /`cell` has props, so its content is a `<template slot="cell">`\./,
   /<slot of name="sum"> gives prop `extra`, which `x-column`'s slot `sum` does not declare\./,
   /<slot of name="sum"> must give prop `total`, which `x-column`'s slot `sum` declares as required\./,
@@ -123,7 +125,9 @@ describe.skipIf(!enabled)("columns as markup in converted Angular", () => {
     directory = await mkdtemp(join(tmpdir(), "html-next-angular-columns-"));
     await symlink(nodeModules, join(directory, "node_modules"), "dir");
     await writeFile(join(directory, "package.json"), '{"type":"module"}');
-    for (const [name, source] of Object.entries(files)) await writeFile(join(directory, name), source);
+    for (const [name, source] of Object.entries(files)) {
+      await writeFile(join(directory, name), name === "warnings.html" ? source.replace(invalidRuntimeContent, "") : source);
+    }
     liveBundle = join(directory, "live.js");
     await build({ entryPoints: [livePath], outfile: liveBundle, bundle: true, format: "iife", globalName: "HtmlRuntime", platform: "browser", target: ["es2022"] });
 
@@ -167,7 +171,7 @@ ${consumer("hand-products", `<table x-datatable [rows]="products()">${columns}</
 ${consumer("outlet-products", `<table x-datatable [rows]="products()"><ng-container [ngTemplateOutlet]="columns"></ng-container></table><ng-template #columns>${columns}</ng-template>`)}
 @Component({ selector: "hand-root", standalone: true, imports: [HandProducts, PageWarnings], template: '<main hand-products></main><section page-warnings></section>' }) export class HandApp {}
 @Component({ selector: "outlet-root", standalone: true, imports: [OutletProducts, PageWarnings], template: '<main outlet-products></main><section page-warnings></section>' }) export class OutletApp {}
-@Component({ selector: "warn-root", standalone: true, imports: [XDatatable, XColumn], template: \`<table x-datatable [rows]="[{ id: 1, name: 'A', price: 1 }]"><th x-column field="name"></th><th x-column><span slot="cell">plain</span></th></table>\` }) export class WarnApp {}`);
+@Component({ selector: "warn-root", standalone: true, imports: [XDatatable, XColumn], template: \`<table x-datatable [rows]="[{ id: 1, name: 'A', price: 1 }]"><th x-column field="name"></th><th x-column><span slot="cell">plain</span></th><th data-runtime-content>Foreign</th>stray</table>\` }) export class WarnApp {}`);
     const config = join(directory, "tsconfig.json");
     await writeFile(config, JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true,
       skipLibCheck: true, experimentalDecorators: true, rewriteRelativeImportExtensions: true, rootDir: directory, outDir: join(directory, "compiled"), types: [] },
@@ -257,12 +261,13 @@ export const render = (selector: keyof typeof roots) => renderApplication(contex
         assert.equal(steps[2], steps[0]);
         // A rejected bound prop takes its default too.
         assert.match(steps[4]!, /<tr><td>Pen<\/td><td><b>Pen:quiet:compact<\/b>2\|4\|none<\/td>/);
-        assert.deepEqual({ kept, leftOut, warned }, { kept: true, leftOut: "A", warned: WARNED.map(() => true) });
+        assert.deepEqual({ kept, leftOut, warned }, { kept: true, leftOut: "AA", warned: WARNED.map(() => true) });
+        for (const pattern of RUNTIME_REJECTIONS) assert.ok(reference.warned.some((text) => pattern.test(text)), String(pattern));
         // After the drop, the next foot row's outlet holds the plain note.
         assert.match(steps.at(-1)!, /<tfoot><tr><td><i slot="note">kept<\/i>.<\/td>/);
       });
 
-      it("warns about a hand-written consumer's plain content for a slot with props, and shows the fallback", async () => {
+      it("projects foreign Angular content and warns about plain content for a slot with props", async () => {
         const { page, errors, warned } = await open(async (page) => {
           await page.setContent('<base href="http://localhost/"><warn-root></warn-root>');
           await page.addScriptTag({ path: angularBundle });
@@ -271,6 +276,9 @@ export const render = (selector: keyof typeof roots) => renderApplication(contex
         try {
           await frames(page);
           assert.equal(await page.evaluate(`document.querySelector("tbody").textContent.replace(/\\s+/g, "")`), "A");
+          assert.equal(await page.locator("[data-runtime-content]").textContent(), "Foreign");
+          assert.match(await page.locator("thead").textContent() ?? "", /stray/);
+          assert.ok(!warned.some((text) => /default slot accepts/.test(text)), warned.join("\n"));
           assert.ok(warned.some((text) => /`cell` has props, so its content is a `<template slot="cell">`\./.test(text)), warned.join("\n"));
           assert.deepEqual(errors, []);
         } finally { await page.close(); }

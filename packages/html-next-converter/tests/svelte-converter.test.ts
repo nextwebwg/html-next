@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,6 +40,123 @@ async function serverHtml(outDirectory: string, name: string, source: string, pr
   return render(await serverComponent(outDirectory, name, source), { props }).body;
 }
 
+async function withMountedSvelte(out: string, name: string, props: Record<string, unknown>, probe: (document: Document, flush: () => void) => void): Promise<void> {
+  const bundle = await build({
+    stdin: { contents: `import { flushSync, mount } from "svelte";
+      import Component from "./${name}.svelte";
+      flushSync(() => mount(Component, { target: document.body, props: ${JSON.stringify(props)} }));
+      globalThis.flushSvelte = flushSync;`, resolveDir: join(out, "svelte") },
+    bundle: true, write: false, platform: "browser", format: "iife",
+    loader: { ".css": "empty" }, plugins: [sveltePlugin("client")],
+  });
+  const { JSDOM } = createRequire(new URL("../../html-next/package.json", import.meta.url))("jsdom") as {
+    JSDOM: new (html: string, options: { runScripts: "outside-only" }) => { window: {
+      document: Document; eval(source: string): unknown; close(): void;
+    } };
+  };
+  const { window } = new JSDOM("", { runScripts: "outside-only" });
+  try {
+    window.eval(bundle.outputFiles[0]!.text);
+    probe(window.document, () => window.eval("flushSvelte()"));
+  } finally {
+    window.close();
+  }
+}
+
+for (const mode of ["application", "library"] as const) {
+  it(`lowers Svelte output values as attributes in ${mode}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "html-next-svelte-output-"));
+    temporary.push(root);
+    await writeFile(join(root, "output.html"), `
+      <template component="x-value-output"><defs><state name="value" value="bound"></state></defs>
+        <output value="authored" bind:value="value">Result</output>
+      </template>
+      <template component="x-value-wrapper"><x-value-output></x-value-output></template>
+      <template component="x-plain-output"><output value="authored">Plain</output></template>
+      <template component="x-forwarded-output"><output>Forwarded</output></template>
+      <template component="x-forwarded-wrapper"><x-forwarded-output></x-forwarded-output></template>
+      <template component="x-late-output" noforward><defs><state name="value" value="bound"></state></defs>
+        <output bind:value="value" $attributes>Late</output>
+      </template>
+      <template component="x-value-input"><defs><state name="value" value="bound"></state></defs>
+        <input value="authored" bind:value="value">
+      </template>
+      <template component="x-value-example"><defs><state name="value" value="parent"></state></defs><div>
+        <x-value-output value="incoming"></x-value-output>
+        <x-value-wrapper value="incoming"></x-value-wrapper>
+        <x-value-wrapper bind:value="value"></x-value-wrapper>
+        <x-plain-output value="incoming"></x-plain-output>
+        <x-forwarded-output value="incoming"></x-forwarded-output>
+        <x-forwarded-wrapper bind:value="value"></x-forwarded-wrapper>
+        <x-late-output value="incoming"></x-late-output>
+        <x-value-input value="incoming"></x-value-input>
+      </div></template>`);
+    const out = join(root, "out");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["output.html"] });
+    const source = await readFile(join(out, "svelte/XValueExample.svelte"), "utf8");
+    const html = await serverHtml(out, "XValueExample", source);
+    assert.equal(html.match(/<output[^>]+value="bound"[^>]*>Result<\/output>/g)?.length, 3, html);
+    assert.match(html, /<output[^>]+value="authored"[^>]*>Plain<\/output>/);
+    assert.match(html, /<output[^>]+value="incoming"[^>]*>Forwarded<\/output>/);
+    await withMountedSvelte(out, "XValueExample", {}, (document, flush) => {
+      const outputs = [...document.querySelectorAll("output")];
+      assert.deepEqual(outputs.map(node => [node.getAttribute("value"), node.value]), [
+        ["bound", "Result"], ["bound", "Result"], ["bound", "Result"], ["authored", "Plain"],
+        ["incoming", "Forwarded"], ["parent", "Forwarded"], ["incoming", "Late"],
+      ]);
+      outputs[0]!.value = "edited";
+      outputs[0]!.dispatchEvent(new document.defaultView!.Event("input", { bubbles: true }));
+      flush();
+      assert.equal(outputs[0]!.getAttribute("value"), "edited");
+      outputs[5]!.value = "shared edit";
+      outputs[5]!.dispatchEvent(new document.defaultView!.Event("input", { bubbles: true }));
+      flush();
+      assert.equal(outputs[5]!.getAttribute("value"), "shared edit");
+      assert.equal(outputs[2]!.getAttribute("value"), "bound");
+      const input = document.querySelector("input")!;
+      assert.equal(input.defaultValue, "authored");
+      assert.equal(input.value, "bound");
+    });
+  });
+
+  it(`retains Svelte host scope through delegation in ${mode}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "html-next-svelte-delegated-scope-"));
+    temporary.push(root);
+    await writeFile(join(root, "scoped.html"), `
+      <template component="x-scoped-leaf"><article class="ordinary" class:ready="true">Leaf</article></template>
+      <template component="x-forwarded-leaf"><article>Leaf</article></template>
+      <template component="x-keyed-leaf" noforward><article class:ready="true">Leaf</article></template>
+      <template component="x-scoped-middle" noforward><x-scoped-leaf></x-scoped-leaf>
+        <style>:host { color: red; }</style>
+      </template>
+      <template component="x-scoped-outer"><x-scoped-middle></x-scoped-middle>
+        <style>:host, :host::before { box-sizing: border-box; } *, *::after { outline: 7px solid; }</style>
+      </template>
+      <template component="x-forwarded-outer"><x-forwarded-leaf></x-forwarded-leaf>
+        <style>:host { color: blue; }</style>
+      </template>
+      <template component="x-keyed-outer"><x-keyed-leaf></x-keyed-leaf>
+        <style>:host { color: green; }</style>
+      </template>`);
+    const out = join(root, "out");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["scoped.html"] });
+    for (const [name, expected] of [
+      ["XScopedOuter", ["ordinary", "ready", "x-scoped-middle", "x-scoped-outer"]],
+      ["XForwardedOuter", ["outside", "x-forwarded-outer"]],
+      ["XKeyedOuter", ["ready", "x-keyed-outer"]],
+    ] as const) {
+      const source = await readFile(join(out, `svelte/${name}.svelte`), "utf8");
+      const props = { class: "outside" };
+      const html = await serverHtml(out, name, source, props);
+      const classes = html.match(/<article[^>]* class="([^"]*)"/)?.[1];
+      assert.deepEqual(classes?.split(/\s+/).sort(), [...expected].sort(), html);
+      await withMountedSvelte(out, name, props, (document) => {
+        assert.deepEqual([...document.querySelector("article")!.classList].sort(), [...expected].sort());
+      });
+    }
+  });
+}
+
 it("removes plain projection machinery from an ordinary Svelte button bundle", async () => {
   const root = await mkdtemp(join(tmpdir(), "html-next-svelte-plain-pruning-"));
   temporary.push(root);
@@ -50,6 +168,35 @@ it("removes plain projection machinery from an ordinary Svelte button bundle", a
   const bundle = await build({ entryPoints: [join(out, manifest.components.find(component => component.tag === "x-ordinary")!.artifact)], bundle: true, write: false,
     platform: "browser", format: "esm", plugins: [sveltePlugin("client")], loader: { ".css": "empty" } });
   assert.doesNotMatch(bundle.outputFiles[0]!.text, /class PlainFrame|childPlainFrame|isPlainSnippet|plainSnippet/);
+});
+
+it("places implicit Svelte children once and renders explicit snippets at both outlets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "html-next-svelte-repeated-outlets-"));
+  temporary.push(root);
+  await writeFile(join(root, "outlets.html"), `<template component="x-outlets"><div>
+    <p><slot>First</slot></p><b><slot>Second</slot></b>
+  </div></template><template component="x-list">
+    <defs><slot accepts="x-outlets" as="items"></slot></defs>
+    <section><slot></slot></section>
+  </template>`);
+  for (const mode of ["application", "library"] as const) {
+    const out = join(root, mode);
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["outlets.html"] });
+    const html = await serverHtml(out, "App", `<script>
+      import XOutlets from "./XOutlets.svelte";
+      import XList from "./XList.svelte";
+    </script>
+      {#snippet repeat()}<em>Explicit</em>{/snippet}
+      <XOutlets><i>Plain</i></XOutlets>
+      <XList><XOutlets><i>Accepted</i></XOutlets></XList>
+      <XOutlets slots={{ "": repeat }} />
+      <XOutlets />`);
+    const markup = html.replace(/<!--.*?-->/g, "");
+    assert.ok(markup.includes("<p><i>Plain</i></p><b>Second</b>"), markup);
+    assert.ok(markup.includes("<p><i>Accepted</i></p><b>Second</b>"), markup);
+    assert.ok(markup.includes("<p><em>Explicit</em></p><b><em>Explicit</em></b>"), markup);
+    assert.ok(markup.includes("<p>First</p><b>Second</b>"), markup);
+  }
 });
 
 it("converts a simple component to compilable Svelte 5 in both graph modes", async () => {

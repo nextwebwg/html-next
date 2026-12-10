@@ -16,7 +16,7 @@ import type { CompiledExpression } from "../expression.js";
 import { componentStateNames, compileComponentGraphStylesForConversion, VUE_ROOT_ATTRIBUTE } from "../component-styles-build.js";
 import { stateAttribute } from "../component-styles.js";
 import type { ComponentDefinition, ElementNode, HandlerDeclaration, LiteralAttribute, TemplateNode } from "../template.js";
-import { orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames } from "../template.js";
+import { componentLineage, orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames } from "../template.js";
 import { declarationTypeNode, normalizeType, parseTypedValue, typeScriptType, type TypeNode } from "../type-system.js";
 import { headEntriesSource, headScriptsSource, headHelperArtifact } from "./head-target.js";
 import { targetComponent, type TargetRequest } from "./backend.js";
@@ -134,7 +134,9 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
     return index < 0 ? "" : ` ?? this.hnCaptures()[${index}]?.template`;
   };
   const childProviders: string[] = [];
-  let ownNames: Names | undefined;
+  const acceptedStages: { readonly names: Names; readonly projection: Projection | undefined }[] = [];
+  const delegatedSlots = new Map<string, ReadonlyMap<string, string>>();
+  const delegatedTemplates: string[] = [];
   const chain: ComponentDefinition[] = [];
   const models: { definition: ComponentDefinition; names: Names; raw: Map<string, string>; inputs: Map<string, string>; types: Map<string, unknown>; source?: string; requests: readonly TargetRequest[]; responders: Map<string, readonly [string, string]>; readNames: string[] }[] = [];
   const providers: string[] = [];
@@ -396,13 +398,8 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
       return undefined;
     }
     if (projected.name === "template" && slot === undefined) return { ...projected, children: projected.children.flatMap(item => accepted(child, item) ?? []) };
-    if (accepts.includes(projected.name)) return projected;
-    const seen = new Set<string>();
-    let delegated = graph.get(projected.name);
-    while (delegated !== undefined && !accepts.includes(delegated.template.name) && !seen.has(delegated.contract.tag)) { seen.add(delegated.contract.tag); delegated = graph.get(delegated.template.name); }
-    if (delegated !== undefined && !accepts.includes(delegated.template.name)) delegated = undefined;
-    warn(`accepts:${child.contract.tag}:${name}:${projected.name}`, delegated === undefined ? `${listed}; this \`<${projected.name}>\` is left out.`
-      : `\`<${projected.name}>\` is a preset of \`${delegated.template.name}\`, which ${named} accepts; a preset among accepted children is not supported yet, so it is left out.`);
+    if (componentLineage(projected.name, tag => graph.get(tag)).some(tag => accepts.includes(tag))) return projected;
+    warn(`accepts:${child.contract.tag}:${name}:${projected.name}`, `${listed}; this \`<${projected.name}>\` is left out.`);
     return undefined;
   };
   const renderChildren = (nodes: readonly TemplateNode[], names: Names, projection?: Projection, rootView = false): string => {
@@ -488,6 +485,14 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
         helper("children"); helper("slots"); helper("state"); helper("value");
         const fallback = `hnFallback${serial++}`;
         return `<ng-template #${fallback}>${renderChildren(node.fallback ?? [], names, projection)}</ng-template><ng-container [hnNextChildSlot]="${expression(`childSlot(${entry}, ${quote(slot)})`, names, false, true)}" [hnNextChildSlotFallback]="${fallback}"${given === undefined ? "" : ` [hnNextChildSlotContext]="${expression(given, names, false, true)} | hnNextSlotValues"`}${plainWarning}></ng-container>`;
+      }
+      const delegated = delegatedSlots.get(names.definition.contract.tag);
+      if (delegated !== undefined && placedSlots(names.definition).includes(slot)) {
+        helper("children"); helper("slots"); helper("value");
+        const selected = delegated.get(slot) ?? "undefined";
+        const fallback = `hnFallback${serial++}`;
+        const context = scoped ? ` [hnNextChildSlotContext]="${expression(`{ ${values.map(([name, source]) => `${propertyKey(name)}: ${source}`).join(", ")} }`, names, false, true)} | hnNextSlotValues"` : "";
+        return `<ng-template #${fallback}>${renderChildren(node.fallback ?? [], names, projection)}</ng-template><ng-container [hnNextChildSlot]="${selected}" [hnNextChildSlotFallback]="${fallback}"${context}></ng-container>`;
       }
       if (projection !== undefined) {
         const selected = projection.nodes.filter(child => (child.kind === "element" ? child.attributes.find((attribute): attribute is import("../template.js").LiteralAttribute => attribute.kind === "literal" && attribute.name === "slot")?.value : undefined) === (slot === "" ? undefined : slot));
@@ -664,6 +669,30 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
     const open = `<${tag}${attributes.length === 0 ? "" : " " + attributes.join(" ")}>`;
     return templates + (isVoidElement(tag) ? open : `${open}${content}</${tag}>`);
   };
+  const captureDelegatedSlots = (current: ComponentDefinition, projection: Projection): void => {
+    const slots = new Map<string, string>();
+    delegatedSlots.set(current.contract.tag, slots);
+    for (const slot of placedSlots(current)) {
+      const nodes = projection.nodes.filter(node => {
+        if (node.kind === "text" && node.expressionPlan === undefined && node.segments === undefined && !/[^\t\n\f\r ]/.test(node.value)) return false;
+        const attribute = node.kind === "element" ? node.attributes.find((entry): entry is LiteralAttribute => entry.kind === "literal" && entry.name === "slot") : undefined;
+        return (attribute?.value ?? "") === slot;
+      });
+      if (nodes.length === 0) continue;
+      const carrier = nodes.find((node): node is ElementNode => node.kind === "element" && node.name === "template"
+        && node.flow === undefined && node.attributes.some(attribute => attribute.kind === "literal" && attribute.name === "slot"));
+      const props = current.contract.slots?.[slot]?.props ?? {};
+      const locals = carrier === undefined ? [] : Object.entries(props).map(([name, prop]) => ({ name, id: `local${serial++}`, type: normalizeType(prop.type) }));
+      const scope = localScope(projection.names, locals.map(({ id, type }) => [id, id, type]));
+      const code = new Map(scope.code); locals.forEach(({ name, id }) => code.set(name, id));
+      const scoped = withReferenceTypes({ ...scope, code }, locals.map(({ name }) => [name, undefined]));
+      const reference = `hnDelegatedSlot${serial++}`;
+      const query = field();
+      fields.push(`readonly ${query} = viewChild<TemplateRef<unknown>>(${quote(reference)});`);
+      slots.set(slot, `this.${query}()`);
+      delegatedTemplates.push(`<ng-template #${reference}${carrier === undefined ? " hnNextPlain" : ""}${locals.map(({ id, name }) => ` let-${id}="${name}"`).join("")}>${renderChildren(carrier?.children ?? nodes, scoped, projection.parent)}</ng-template>`);
+    }
+  };
   const compose = (current: ComponentDefinition, supplied?: ReadonlyMap<string, string>, projection?: Projection, suppliedStatuses?: ReadonlyMap<string, string>, invocation?: { readonly attributes: string; readonly html: boolean }): string => {
     chain.push(current);
 
@@ -682,7 +711,7 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
     const consumed = Object.keys(current.contract.props).flatMap(name => [name, kebabCase(name)]);
     fields.push(`readonly ${attributeId} = computed(() => Object.fromEntries(Object.entries(forwardedAttributes(${invocation?.attributes ?? (current === definition ? nativeView ? "this.hnForwardedAttributes()" : "this.hnAttributes()" : "{}")})).filter(([name]) => !(${sourceValue(consumed)} as string[]).includes(name))));`);
     const names: Names = { ...referenceContext(current, options.publicState), code, types, writes, handlers, statuses, locals: [], definition: current, attributes: `this.${attributeId}()` };
-    if (current === definition) ownNames = names;
+    if (acceptedTags.has(current.contract.tag)) acceptedStages.push({ names, projection });
     const declarationIds = new Map<string, string>();
     for (const declaration of current.declarations ?? []) {
       if (declaration.kind === "handler" || declaration.kind === "event") continue;
@@ -738,7 +767,7 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
         fields.push("readonly hnAcceptedQuery = contentChildren(ACCEPTED_CHILD);", `readonly hnAccepted = acceptedChildren(this.hnRoot.nativeElement, ${sourceValue(tags)}, this.hnAcceptedQuery);`);
         methods.push(ACCEPTED_CHECK);
       }
-      fields.push(`readonly ${id} = computed<readonly ${entry}[]>(() => this.hnAccepted().flatMap(child => child.slot === ${quote(slot)} && ${sourceValue(accepts)}.includes(child.tag) ? [child.entry] : []));`);
+      fields.push(`readonly ${id} = computed<readonly ${entry}[]>(() => this.hnAccepted().flatMap(child => child.slot === ${quote(slot)} ? acceptedEntry<${entry}>(child, ${sourceValue(accepts)}) : []));`);
       code.set(declaration.as, `this.${id}()`); types.set(declaration.as, present({ kind: "list", item })); statuses.set(declaration.as, "READY_INPUT");
     }
     const target = targetComponent(current);
@@ -875,6 +904,7 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
         host[key] = expression(`${supplied}${checked} == null ? undefined : (${serialized})`, names, true);
       }
     };
+    if (projection !== undefined && acceptedTags.has(current.contract.tag)) captureDelegatedSlots(current, projection);
     if (nativeView && child === undefined) {
       reflect();
       return renderChildren([root.flow?.kind === "with" ? { ...root, flow: undefined } as unknown as ElementNode : root], names, projection, true);
@@ -932,19 +962,28 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
     return renderChildren(root.children, names, projection);
   };
   let template = compose(definition);
+  template += delegatedTemplates.join("");
   if (captures.length > 0) {
     // Angular projects literal consumer children into one template per slot. The outlets share
     // that template, so the existing plain-content claim selects a single destination.
     template += captures.map(name => `<ng-template hnNextCapture><ng-content${name === "" ? "" : ` select="[slot='${escapeHtml(name)}']"`}></ng-content></ng-template>`).join("");
     fields.push("readonly hnCaptures = viewChildren(HtmlNextCapture);");
   }
-  if (acceptedTags.has(definition.contract.tag)) {
+  if (acceptedStages.length > 0) {
     // An accepted child: its parent's content query finds this entry, and `<slot of>` renders the slot templates it lists.
     if (nativeView) return unsupported(`an accepted component with a template root (<${definition.contract.tag}>).`);
     for (const name of placedSlots(definition)) outlet(name, definition);
     helper("children");
     const entry = field();
-    fields.push(`readonly ${entry} = acceptedChild(${quote(definition.contract.tag)}, this.hnRoot.nativeElement, { ${Object.keys(definition.contract.props).map(name => `${propertyKey(name)}: () => ${ownNames!.code.get(name)}`).join(", ")} }, { ${[...slotDirectives].map(([name, slot]) => `${propertyKey(name)}: () => this.${slot.query}()?.template${captured(name)}`).join(", ")} });`);
+    const stages = acceptedStages.map(({ names, projection }) => {
+      const tag = names.definition.contract.tag;
+      const props = Object.keys(names.definition.contract.props).map(name => `${propertyKey(name)}: () => ${names.code.get(name)}`);
+      const slots = projection === undefined
+        ? [...slotDirectives].map(([name, slot]) => `${propertyKey(name)}: () => this.${slot.query}()?.template${captured(name)}`)
+        : [...delegatedSlots.get(tag) ?? []].map(([name, source]) => `${propertyKey(name)}: () => ${source}`);
+      return `[${quote(tag)}, { ${props.join(", ")} }, { ${slots.join(", ")} }]`;
+    });
+    fields.push(`readonly ${entry} = acceptedChild(this.hnRoot.nativeElement, [${stages.join(", ")}]);`);
     methods.push(`ngAfterContentInit(): void { connectChild(this.${entry}); }`);
     childProviders.push(`{ provide: ACCEPTED_CHILD, useFactory: () => inject(${definition.contract.name}).${entry} }`);
   }
@@ -1044,7 +1083,7 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
   if (helpers.has("style")) fields.push("private readonly hnStyleDocument = inject(DOCUMENT);");
   const helperPath = (name: string) => quote(options.helperSpecifier?.(name) ?? `./${name}`);
   const attributeImports = ["forwardedAttributes", ...(helpers.has("class-input") ? ["classBindingText"] : []), ...(helpers.has("forward-root") ? ["applyOrderedAttributes", "type AttributeWriteState"] : []), ...(template.includes("hnNextAttributes") ? ["HtmlNextAttributes"] : []), ...(template.includes("hnNextNamespaces") ? ["HtmlNextNamespacedAttributes"] : []), ...(template.includes("hnNextClasses") ? ["HtmlNextClasses"] : []), ...(helpers.has("class-root") ? ["initializeClassBindings", "applyClassBindings"] : [])];
-  const component = `${helpers.has("style") ? `import { DOCUMENT } from "@angular/common";\nimport { styleText, HtmlNextStyle } from ${helperPath("style")};\n` : ""}// Generated Angular component by HTML Next ${version}. Do not edit.\nimport { Component, ChangeDetectionStrategy, ViewEncapsulation, ElementRef, inject, input, signal, computed, viewChildren, contentChild, Directive, TemplateRef, ViewContainerRef, forwardRef, type EmbeddedViewRef, type Signal } from "@angular/core";\n${[...imports].filter(([tag]) => tag !== definition.contract.tag).map(([tag, name]) => `import ${name}${slotImports.has(tag) ? `, { ${[...slotImports.get(tag)!].join(", ")} }` : ""} from ${quote(options.importSpecifier?.(tag) ?? `./${name}`)};`).join("\n")}\n${helpers.has("state") ? `import { nativeBooleanAttribute, checkedInput, checkedProp, checkPropInput, updatePath, stateTokens, revertValue, evaluateInput, inputRead, requireInputStatus, READY_INPUT, UNRESOLVED_INPUT, initializedState, retainedComputed, reflectedInputs, inputDefault, type TrackedSignal, type InitializedSignal, type InputSnapshot, type InputStatus, acceptsControllerWrite, copyStateSeed, warnUnless, finiteResult, acceptsDeclaredEvent, acceptsDeclaredEvent as acceptsSlotProp, selectedPropNode${helpers.has("html-inputs") ? ", htmlAttributeInputs, invocationProps, invocationInput" : ""} } from ${helperPath("state")};` : ""}\n${usesSlots ? `import { NgTemplateOutlet } from "@angular/common";` : ""}\n${usesHead ? `import { HtmlNextHead, headText, headAttribute, headAttributes, headJson, type HeadEntry, type HeadScript, type DeclaredScript, type ScriptStatus } from ${helperPath("head")};` : ""}\n${usesRequests ? `import { frameworkRequest, propResponder, type RequestEvent, type Responder } from ${helperPath("requests")};` : ""}\n${usesHtml ? `import { HtmlNextHtml${usesHtmlFragment ? ", HtmlNextHtmlFragment, HtmlNextHtmlAttributes" : ""} } from ${helperPath("html")};` : ""}\n${attributeImports.length > 0 ? `import { ${attributeImports.join(", ")} } from ${helperPath("attributes")};` : ""}\n${usesData ? `import { createDataRead } from ${helperPath("data")};` : ""}\n${usesValidity ? `import { HtmlNextValidity, type ValidityBinding } from ${helperPath("validity")};` : ""}\n${usesHost ? `import { HtmlNextHost } from ${helperPath("host")};` : ""}\n${helpers.has("bindings") ? `import { preparedModule } from ${helperPath("bindings")};` : ""}\n${usesNativeControls ? `import { HtmlNextNativeControls } from ${helperPath("native-controls")};` : ""}\n${usesValue ? `import { HtmlNextValue${helpers.has("region") ? ", HtmlNextRegion" : ""}${usesSlots ? ", HtmlNextSlotValues" : ""} } from ${helperPath("value")};` : ""}\n${usesControl ? `import { HtmlNextControl } from ${helperPath("control")};` : ""}\n${usesProjection ? `import { HtmlNextProjection } from ${helperPath("projection")};` : ""}\n${usesEvents ? `import { HtmlNextEvents, dispatchDeclaredTargets } from ${helperPath("events")};` : ""}\n${hasContext ? `import { contextToken } from ${helperPath("context")};` : ""}${helpers.has("children") ? `\nimport { contentChildren } from "@angular/core";\nimport { ACCEPTED_CHILD, acceptedChild, acceptedChildren, connectChild, childSlot, childTag, HtmlNextCapture, HtmlNextChildSlot, HtmlNextPlain } from ${helperPath("children")};` : ""}\n${lowering.helpers().some(name => name.startsWith("decimal")) ? `import { ${lowering.helpers().filter(name => name.startsWith("decimal")).join(", ")} } from ${helperPath("expressions")};` : ""}\n${helpers.has("depth") ? `import { NESTED_DEPTH, checkNestedDepth } from ${helperPath("depth")};` : ""}\n${[...controllerImports].map(([specifier, name]) => `import * as ${name} from ${quote(specifier)};`).join("\n")}\n${lowering.referenceDeclarations().join("\n")}\n${lowering.moduleFallbacks().join("\n")}\n${lowering.fallbacks().join("\n")}\n${targetComponent(definition).events.length === 0 ? "" : `export interface ${definition.contract.name}Events { ${targetComponent(definition).events.map(event => `readonly ${propertyKey(event.name)}: CustomEvent<${event.detailType}>;`).join(" ")} }`}\n${[...slotDirectives.values()].map(slot => `@Directive({ selector: ${quote(`ng-template[${slot.selector}]`)}, standalone: true })
+  const component = `${helpers.has("style") ? `import { DOCUMENT } from "@angular/common";\nimport { styleText, HtmlNextStyle } from ${helperPath("style")};\n` : ""}// Generated Angular component by HTML Next ${version}. Do not edit.\nimport { Component, ChangeDetectionStrategy, ViewEncapsulation, ElementRef, inject, input, signal, computed, viewChildren, contentChild, ${delegatedTemplates.length === 0 ? "" : "viewChild, "}Directive, TemplateRef, ViewContainerRef, forwardRef, type EmbeddedViewRef, type Signal } from "@angular/core";\n${[...imports].filter(([tag]) => tag !== definition.contract.tag).map(([tag, name]) => `import ${name}${slotImports.has(tag) ? `, { ${[...slotImports.get(tag)!].join(", ")} }` : ""} from ${quote(options.importSpecifier?.(tag) ?? `./${name}`)};`).join("\n")}\n${helpers.has("state") ? `import { nativeBooleanAttribute, checkedInput, checkedProp, checkPropInput, updatePath, stateTokens, revertValue, evaluateInput, inputRead, requireInputStatus, READY_INPUT, UNRESOLVED_INPUT, initializedState, retainedComputed, reflectedInputs, inputDefault, type TrackedSignal, type InitializedSignal, type InputSnapshot, type InputStatus, acceptsControllerWrite, copyStateSeed, warnUnless, finiteResult, acceptsDeclaredEvent, acceptsDeclaredEvent as acceptsSlotProp, selectedPropNode${helpers.has("html-inputs") ? ", htmlAttributeInputs, invocationProps, invocationInput" : ""} } from ${helperPath("state")};` : ""}\n${usesSlots ? `import { NgTemplateOutlet } from "@angular/common";` : ""}\n${usesHead ? `import { HtmlNextHead, headText, headAttribute, headAttributes, headJson, type HeadEntry, type HeadScript, type DeclaredScript, type ScriptStatus } from ${helperPath("head")};` : ""}\n${usesRequests ? `import { frameworkRequest, propResponder, type RequestEvent, type Responder } from ${helperPath("requests")};` : ""}\n${usesHtml ? `import { HtmlNextHtml${usesHtmlFragment ? ", HtmlNextHtmlFragment, HtmlNextHtmlAttributes" : ""} } from ${helperPath("html")};` : ""}\n${attributeImports.length > 0 ? `import { ${attributeImports.join(", ")} } from ${helperPath("attributes")};` : ""}\n${usesData ? `import { createDataRead } from ${helperPath("data")};` : ""}\n${usesValidity ? `import { HtmlNextValidity, type ValidityBinding } from ${helperPath("validity")};` : ""}\n${usesHost ? `import { HtmlNextHost } from ${helperPath("host")};` : ""}\n${helpers.has("bindings") ? `import { preparedModule } from ${helperPath("bindings")};` : ""}\n${usesNativeControls ? `import { HtmlNextNativeControls } from ${helperPath("native-controls")};` : ""}\n${usesValue ? `import { HtmlNextValue${helpers.has("region") ? ", HtmlNextRegion" : ""}${usesSlots ? ", HtmlNextSlotValues" : ""} } from ${helperPath("value")};` : ""}\n${usesControl ? `import { HtmlNextControl } from ${helperPath("control")};` : ""}\n${usesProjection ? `import { HtmlNextProjection } from ${helperPath("projection")};` : ""}\n${usesEvents ? `import { HtmlNextEvents, dispatchDeclaredTargets } from ${helperPath("events")};` : ""}\n${hasContext ? `import { contextToken } from ${helperPath("context")};` : ""}${helpers.has("children") ? `\nimport { contentChildren } from "@angular/core";\nimport { ACCEPTED_CHILD, acceptedChild, acceptedChildren, acceptedEntry, connectChild, childSlot, childTag, HtmlNextCapture, HtmlNextChildSlot, HtmlNextPlain } from ${helperPath("children")};` : ""}\n${lowering.helpers().some(name => name.startsWith("decimal")) ? `import { ${lowering.helpers().filter(name => name.startsWith("decimal")).join(", ")} } from ${helperPath("expressions")};` : ""}\n${helpers.has("depth") ? `import { NESTED_DEPTH, checkNestedDepth } from ${helperPath("depth")};` : ""}\n${[...controllerImports].map(([specifier, name]) => `import * as ${name} from ${quote(specifier)};`).join("\n")}\n${lowering.referenceDeclarations().join("\n")}\n${lowering.moduleFallbacks().join("\n")}\n${lowering.fallbacks().join("\n")}\n${targetComponent(definition).events.length === 0 ? "" : `export interface ${definition.contract.name}Events { ${targetComponent(definition).events.map(event => `readonly ${propertyKey(event.name)}: CustomEvent<${event.detailType}>;`).join(" ")} }`}\n${[...slotDirectives.values()].map(slot => `@Directive({ selector: ${quote(`ng-template[${slot.selector}]`)}, standalone: true })
 export class ${slot.name} {
   readonly template = inject<TemplateRef<${slot.type}>>(TemplateRef);
   static ngTemplateContextGuard(_directive: ${slot.name}, _context: unknown): _context is ${slot.type} { return true; }
@@ -1183,8 +1222,9 @@ export function initializedState(evaluate: () => { value: unknown; status: Input
 \nexport function revertValue(value: unknown, fallback: unknown): unknown { return value ?? fallback; }\n${NATIVE_PATH_WRITE_SOURCE.replace("writeBoundPath", "updatePath")}\nexport function stateTokens(values: Record<string, unknown>): string {\n  return Object.entries(values).flatMap(([name, value]) => [\n    ...(value === true || typeof value === "string" && value.length > 0 || typeof value === "number" && value !== 0 && Number.isFinite(value) ? [name] : []),\n    ...(typeof value === "string" || typeof value === "number" ? [name + "=" + encodeURIComponent(String(value))] : [])\n  ]).join(" ");\n}\n` },
     { path: "angular/children.ts", content: `import { ChangeDetectorRef, DestroyRef, Directive, ElementRef, InjectionToken, Injector, Input, TemplateRef, ViewContainerRef, computed, inject, signal, type EmbeddedViewRef, type Signal, type WritableSignal } from "@angular/core";
 ${NATIVE_CONNECTION_SOURCE}
-/** An accepted child (components#slot-accepts-as): its tag, the slot its \`slot\` attribute routes it to, and the entry its parent's \`as\` list holds. */
-export interface AcceptedChild { readonly tag: string; readonly slot: string; readonly entry: object }
+/** An accepted child offers stable entries for its accepted tags, from its authored tag inward. */
+export interface AcceptedChild { readonly slot: string; readonly entries: readonly { readonly tag: string; readonly value: object }[] }
+type ChildStage = readonly [tag: string, props: Readonly<Record<string, () => unknown>>, slots: Readonly<Record<string, () => TemplateRef<any> | undefined>>];
 /** A parent's list of accepted children, read like a signal. */
 export interface AcceptedChildren { (): readonly AcceptedChild[]; check(): void }
 /** Each accepted child provides this, so a content query lists them in the consumer's content order. */
@@ -1206,7 +1246,7 @@ export function connectChild(child: AcceptedChild): void {
   if (owners.has(child)) return;
   for (let node = roots.get(child)!.parentNode; node !== null; node = node.parentNode) {
     const parent = parents.get(node as Element);
-    if (parent === undefined || !parent.tags.includes(child.tag)) continue;
+    if (parent === undefined || !child.entries.some(entry => parent.tags.includes(entry.tag))) continue;
     unplaced.delete(child); owners.set(child, parent.list);
     parent.list.update(list => [...list, child].sort(documentOrder));
     return;
@@ -1214,13 +1254,21 @@ export function connectChild(child: AcceptedChild): void {
   unplaced.add(child);
 }
 /** A stable, read-only entry holding the child's resolved props; its tag and slot templates stay private to \`<slot of>\`. */
-export function acceptedChild(tag: string, root: Element, props: Readonly<Record<string, () => unknown>>, slots: Readonly<Record<string, () => TemplateRef<any> | undefined>>): AcceptedChild {
-  const entry = Object.freeze(Object.defineProperties({}, Object.fromEntries(Object.entries(props).map(([name, read]) => [name, { get: read, enumerable: true }]))));
-  children.set(entry, { tag, slots });
-  const child: AcceptedChild = { tag, get slot() { return root.getAttribute("slot") ?? ""; }, entry };
+export function acceptedChild(root: Element, stages: readonly ChildStage[]): AcceptedChild {
+  const entries = stages.map(([tag, props, slots]) => {
+    const entry = Object.freeze(Object.defineProperties({}, Object.fromEntries(Object.entries(props).map(([name, read]) => [name, { get: read, enumerable: true }]))));
+    children.set(entry, { tag, slots });
+    return { tag, value: entry };
+  });
+  const child: AcceptedChild = { get slot() { return root.getAttribute("slot") ?? ""; }, entries };
   roots.set(child, root);
   inject(DestroyRef).onDestroy(() => { unplaced.delete(child); owners.get(child)?.update(list => list.filter(item => item !== child)); });
   return child;
+}
+/** Match the first tag in the child's lineage that the destination slot accepts. */
+export function acceptedEntry<Entry>(child: AcceptedChild, accepts: readonly string[]): readonly Entry[] {
+  const entry = child.entries.find(entry => accepts.includes(entry.tag));
+  return entry === undefined ? [] : [entry.value as Entry];
 }
 /**
  * A parent's accepted children: its content query's, in content order, and the children other templates render

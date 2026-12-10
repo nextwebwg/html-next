@@ -22,11 +22,13 @@ async function fixture(): Promise<string> {
 }
 
 describe("checkHtmlNext", () => {
-  it.each(["native", "react", "svelte"] as const)("checks authored accepted children in a linked %s application", async (target) => {
+  const acceptedChildGraphs = (["native", "react", "preact", "vue", "svelte", "angular"] as const).flatMap(target =>
+    (["application", "library"] as const).map(mode => ({ target, mode })));
+  it.each(acceptedChildGraphs)("checks authored accepted children in a linked $target $mode", async ({ target, mode }) => {
     const root = await fixture();
     await writeFile(join(root, "children.html"), acceptedChildSource);
     const link = '<link rel="component" href="./children.html">\n';
-    const options = { target, root, entries: ["app.html"], mode: "application" } as const;
+    const options = { target, root, entries: ["app.html"], mode } as const;
     const app = join(root, "app.html");
     await writeFile(app, link + childAuthor());
     assert.deepEqual(await checkHtmlNext(options), []);
@@ -51,11 +53,11 @@ describe("checkHtmlNext", () => {
 
   it("diagnoses text and an invalid child inside a transparent region in source order", async () => {
     const root = await fixture();
-    await writeFile(join(root, "app.html"), `${acceptedChildSource}\n${childAuthor('<template $if="true"><i></i></template>stray')}`);
+    await writeFile(join(root, "app.html"), `${acceptedChildSource}\n${childAuthor('<template $if="true"><x-colum></x-colum></template>stray')}`);
     const diagnostics = await checkHtmlNext({ root, entries: ["app.html"] });
     assert.deepEqual(diagnostics.map(({ code, message, line, column }) => [code, message, line, column]), [
-      ["HT035", "`x-list`'s default slot accepts `x-column`; this `<i>` is left out.", 18, 24],
-      ["HT035", "`x-list`'s default slot accepts `x-column`; this text is left out.", 18, 42],
+      ["HT035", "`x-list`'s default slot accepts `x-column`; this `<x-colum>` is left out.", 18, 24],
+      ["HT035", "`x-list`'s default slot accepts `x-column`; this text is left out.", 18, 54],
     ]);
   });
 

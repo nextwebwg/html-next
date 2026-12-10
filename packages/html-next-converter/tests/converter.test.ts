@@ -18,7 +18,9 @@ import ts from "typescript";
 import { generateComponent, HtmlDiagnosticError, parseComponentResource, reactControlArtifact } from "@nextwebwg/html-next";
 
 import { linkFormSource, rowSource } from "./fixtures/named-slots.js";
+import { conformanceScene } from "./helpers/conformance-scene.js";
 import { cases as conformanceCases, type ConformanceCase, type DiagnosticExpect } from "../../html-next/tests/conformance/cases.js";
+import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 
 import {
   convertComponents,
@@ -251,19 +253,18 @@ describe("framework converter", () => {
     assert.equal(successful.length, 50, "review new successful conformance cases for converter coverage");
     const root = await mkdtemp(join(tmpdir(), `html-next-${target}-conformance-`));
     temporary.push(root);
-    for (const [index, testCase] of successful.entries()) {
-      const nodes = parseFragment(testCase.source, { sourceCodeLocationInfo: true }).childNodes;
-      const definition = nodes.find((node) => node.nodeName === "template" &&
-        "attrs" in node && node.attrs.some((attribute) => attribute.name === "component"));
-      assert.ok(definition?.sourceCodeLocation, testCase.name);
+    for (const [index, testCase] of [...successful, acceptedChildLineageCase].entries()) {
+      const { definition, tags } = conformanceScene(testCase.source);
       const entry = `case-${index}.html`;
-      await writeFile(join(root, entry), testCase.source.slice(definition.sourceCodeLocation.startOffset, definition.sourceCodeLocation.endOffset));
+      await writeFile(join(root, entry), definition);
       for (const mode of ["application", "library"] as const) {
         const outDirectory = join(root, `out-${index}-${mode}`);
         const manifest = await convertComponents({ mode, target, root, outDirectory, entries: [entry] });
-        assert.equal(manifest.components.length, 1, `${mode}: ${testCase.name}`);
-        const component = await readFile(join(outDirectory, manifest.components[0]!.artifact), "utf8");
-        assert.doesNotMatch(component, /@nextwebwg\/html-next/, `${mode}: ${testCase.name}`);
+        assert.deepEqual(manifest.components.map(({ tag }) => tag).sort(), [...tags].sort(), `${mode}: ${testCase.name}`);
+        for (const { artifact } of manifest.components) {
+          const component = await readFile(join(outDirectory, artifact), "utf8");
+          assert.doesNotMatch(component, /@nextwebwg\/html-next/, `${mode}: ${testCase.name}`);
+        }
       }
     }
   });

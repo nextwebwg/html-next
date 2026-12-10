@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, it, vi } from "vitest";
 
 import { renderComponents } from "../src/server.js";
 import { parseComponent, parseComponentResource } from "../src/source-parser.js";
-import { acceptedChildSource, childAuthor } from "./fixtures/accepted-child-lineage.js";
+import { borrowedChildAuthor, borrowedChildSource } from "./fixtures/accepted-child-lineage.js";
 import { cases, compiledFixtures, definitions } from "./hydration-fixtures.js";
 
 interface Bundle {
@@ -107,18 +107,17 @@ describe("compiled hydration of Node output", () => {
   });
 
   it("resolves preset child props and projects the delegate's slots in fresh and hydrated output", async () => {
-    const borrower = '<li $each="column of $columns" $key="$column">{$column.field}<slot of="$column" name="detail"></slot></li>';
-    const source = acceptedChildSource.replace('<li $each="column of $columns" $key="$column">{$column.field}</li>', borrower);
-    const caller = childAuthor().replace("<main>", `<defs><state name="label" type="string" value="resolved"></state>
-      <handler name="change"><set name="label" expr:value="'changed'"></set></handler></defs>
-      <main><button type="button" on:click="change">Change</button>`).replace('label="resolved"', 'from:label="$label"');
-    const components = parseComponentResource(`${source}\n${caller}`, "accepted-child-lineage.html").definitions;
+    const components = parseComponentResource(`${borrowedChildSource}\n${borrowedChildAuthor}`, "accepted-child-lineage.html").definitions;
     const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "@nextwebwg/html-next/runtime";', components);
     const rendered = await renderComponents("<x-page></x-page>", { definitions: components });
     for (const hydrate of [false, true]) {
       const { document, runtime } = await page(hydrate ? rendered.html : "<x-page></x-page>", bundle);
       const compiled = document.querySelector("#compiled")!;
       const live = document.querySelector("#live")!;
+      if (hydrate) {
+        assert.deepEqual(Array.from(compiled.querySelectorAll("li"), item => item.textContent), ["direct", "resolvedPreset detail", "conditional"]);
+        assert.equal(compiled.querySelector<HTMLInputElement>("strong input")?.value, "Preset default");
+      }
       const root = runtime.factories["x-page"]!({}, undefined, hydrate ? compiled.firstElementChild! : undefined);
       if (!hydrate) compiled.replaceChildren(root);
       runtime.registerComponentDefinitions(components);
@@ -130,11 +129,15 @@ describe("compiled hydration of Node output", () => {
         assert.deepEqual(read("li"), ["direct", "resolvedPreset detail", "conditional"], context);
         assert.deepEqual(read("strong"), ["direct", "resolved", "conditional"], context);
         assert.equal(container.querySelector("em")!.closest("li")?.textContent, "resolvedPreset detail", context);
+        const input = container.querySelector("input")!;
+        assert.equal(input.closest("strong")?.textContent, "resolved", context);
+        input.value = "Edited";
         container.querySelector("button")!.click();
         await flush();
         if (container === live) assert.equal(runtime.getComponentHost(container.firstElementChild!)?.state.label, "changed", context);
         assert.deepEqual(read("li"), ["direct", "changedPreset detail", "conditional"], context);
         assert.deepEqual(read("strong"), ["direct", "changed", "conditional"], context);
+        assert.equal(container.querySelector<HTMLInputElement>("strong input")?.value, "Edited", context);
       }
       vi.unstubAllGlobals();
     }
