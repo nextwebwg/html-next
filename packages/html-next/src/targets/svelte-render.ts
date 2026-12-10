@@ -31,7 +31,7 @@ const INTERNAL_PROPS = [ROOT_OWNER_PROP, HOST_SCOPE_PROP, BINDING_INPUTS_PROP, L
 /** Helpers a component calls by these names; the expression helpers come from its lowering. */
 export const SVELTE_RENDER_COMPONENTS = ["formatValue", "isString", "isNumber", "isInteger", "isBoolean", "rootAttributes",
   "rootMetadata", "nativeAttributes", "retainedValue", "retainedStructuralValue", "writePath", "checkedSlot", "setProperty",
-  "decorate", "hostStateTokens", "publishState", "injectContext", "reflectedProp", "childList", "childSlot", "ownChild", "acceptChildren", "usePlainSlots", "plainSnippet"] as const;
+  "decorate", "hostStateTokens", "publishState", "injectContext", "reflectedProp", "childList", "childSlot", "ownChild", "ownPresetSlotScope", "acceptChildren", "usePlainSlots", "plainSnippet"] as const;
 
 const SOURCE = `import { getContext, setContext, untrack, type Snippet } from "svelte";
 ${INPUT_STATUS_SOURCE}
@@ -176,8 +176,9 @@ export function injectContext<T>(reader: string, from: string, name: string): { 
 interface ListedChild {
   readonly tag: string;
   props: Record<string, () => unknown>;
-  slots: Record<string, readonly [snippet: Snippet<[any]>, locals: unknown, plain: boolean, nativeArguments?: boolean, present?: boolean]>;
+  slots: Record<string, readonly [snippet: Snippet<[any]>, locals: unknown, plain: boolean, nativeArguments?: boolean, present?: boolean, author?: string]>;
   contexts?: Map<unknown, unknown>;
+  presetScope?: { readonly author: string; readonly read: () => Record<string, unknown> };
   /** The child's own resolved props, once it renders: an entry reads them, so it never disagrees with the child. */
   reads?: () => Readonly<Record<string, { readonly value: unknown }>>;
   readonly claims: Map<string, object>;
@@ -280,6 +281,19 @@ export function childList(build: () => readonly unknown[]) {
       known[1].reads = reads;
       return known[1];
     },
+    scope: (parts: readonly unknown[], author: string, read: () => Record<string, unknown>): void => {
+      void list;
+      const child = children.get(childKey(parts))?.[1];
+      if (child !== undefined && Object.values(child.slots).some(slot => slot[5] === author)) child.presetScope = { author, read };
+    },
+  });
+}
+
+/** Use the declaring preset's real prop reads once it renders, without replacing the delegate's entry. */
+export function ownPresetSlotScope(given: () => unknown, author: string, read: () => Record<string, unknown>): void {
+  untrack(() => {
+    const value = given();
+    if (Array.isArray(value)) (value[0] as ReturnType<typeof childList>).scope(value[1] as readonly unknown[], author, read);
   });
 }
 
@@ -391,7 +405,10 @@ function readChildSlot(child: ListedChild, name: string, outlet: object) {
   if (release === false) return undefined;
   const place = childPlace(child, name);
   const args = slot[3] === true ? (props: Record<string, unknown>) => props
-    : (props: Record<string, unknown>) => ({ p: props, s: slot[1], a: place });
+    : (props: Record<string, unknown>) => {
+      const scope = child.presetScope;
+      return { p: props, s: scope !== undefined && scope.author === slot[5] ? scope.read() : slot[1], a: place };
+    };
   return { owner: child, snippet: slot[0], args, contexts: child.contexts, tag: child.tag, release };
 }
 

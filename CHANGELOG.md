@@ -6,6 +6,8 @@
 
 - Resolve forwarded props in Svelte accepted-child lists at their authored position and keep the delegate's previous write when an input is invalid.
 
+- Give borrowed named Svelte preset snippets the typed outlet props and the declaring preset's checked props.
+
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
