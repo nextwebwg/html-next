@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, it, vi } from "vitest";
 
 import { renderComponents } from "../src/server.js";
 import { parseComponent, parseComponentResource } from "../src/source-parser.js";
-import { borrowedChildAuthor, borrowedChildSource } from "./fixtures/accepted-child-lineage.js";
+import { acceptedChildLineageCase, multiHopAcceptedChildLineageCase } from "./fixtures/accepted-child-lineage.js";
 import { presetPreviewDefinitions } from "./fixtures/preset-preview-dependencies.js";
 import { cases, compiledFixtures, definitions } from "./hydration-fixtures.js";
 
@@ -159,38 +159,34 @@ describe("compiled hydration of Node output", () => {
     }
   });
 
-  it("resolves preset child props and projects the delegate's slots in fresh and hydrated output", async () => {
-    const components = parseComponentResource(`${borrowedChildSource}\n${borrowedChildAuthor}`, "accepted-child-lineage.html").definitions;
+  it.each([acceptedChildLineageCase, multiHopAcceptedChildLineageCase])("$name in native, live and hydrated output", async ({ source, expect }) => {
+    const components = parseComponentResource(source.replace(/<x-page><\/x-page>\s*$/, ""), "accepted-child-lineage.html").definitions;
     const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "@nextwebwg/html-next/runtime";', components);
     const rendered = await renderComponents("<x-page></x-page>", { definitions: components });
+    const probe = Function("q", "qa", expect.probe);
+    const read = (container: Element): unknown => probe(
+      (selector: string) => container.querySelector(selector),
+      (selector: string) => Array.from(container.querySelectorAll(selector)),
+    );
     for (const hydrate of [false, true]) {
       const { document, runtime } = await page(hydrate ? rendered.html : "<x-page></x-page>", bundle);
       const compiled = document.querySelector("#compiled")!;
       const live = document.querySelector("#live")!;
-      if (hydrate) {
-        assert.deepEqual(Array.from(compiled.querySelectorAll("li"), item => item.textContent), ["direct", "resolvedPreset detail", "conditional"]);
-        assert.equal(compiled.querySelector<HTMLInputElement>("strong input")?.value, "Preset default");
-      }
+      if (hydrate) assert.deepEqual(read(compiled), expect.result, "Node SSR");
       const root = runtime.factories["x-page"]!({}, undefined, hydrate ? compiled.firstElementChild! : undefined);
       if (!hydrate) compiled.replaceChildren(root);
       runtime.registerComponentDefinitions(components);
       runtime.lowerDocument();
       await flush();
       for (const container of [compiled, live]) {
-        const read = (selector: string) => Array.from(container.querySelectorAll(selector), node => node.textContent);
         const context = `${container.id}, ${hydrate ? "hydrated" : "fresh"}`;
-        assert.deepEqual(read("li"), ["direct", "resolvedPreset detail", "conditional"], context);
-        assert.deepEqual(read("strong"), ["direct", "resolved", "conditional"], context);
-        assert.equal(container.querySelector("em")!.closest("li")?.textContent, "resolvedPreset detail", context);
-        const input = container.querySelector("input")!;
-        assert.equal(input.closest("strong")?.textContent, "resolved", context);
-        input.value = "Edited";
-        container.querySelector("button")!.click();
-        await flush();
-        if (container === live) assert.equal(runtime.getComponentHost(container.firstElementChild!)?.state.label, "changed", context);
-        assert.deepEqual(read("li"), ["direct", "changedPreset detail", "conditional"], context);
-        assert.deepEqual(read("strong"), ["direct", "changed", "conditional"], context);
-        assert.equal(container.querySelector<HTMLInputElement>("strong input")?.value, "Edited", context);
+        assert.deepEqual(read(container), expect.result, context);
+        for (const step of expect.after) {
+          Function("document", step.action)(container);
+          await flush();
+          if (container === live) assert.equal(runtime.getComponentHost(container.firstElementChild!)?.state.label, "changed", context);
+          assert.deepEqual(read(container), step.result, context);
+        }
       }
       vi.unstubAllGlobals();
     }

@@ -60,3 +60,28 @@ export const acceptedChildLineageCase = {
     }],
   },
 } satisfies ConformanceCase;
+
+export const multiHopAcceptedChildLineageCase = {
+  name: "delegating preset chains list the final delegate and preserve slot ownership",
+  source: `${borrowedChildSource}
+<template component="x-outer-preset">
+  <defs><prop name="seed" type="string" default="middle">Seed.</prop></defs>
+  <x-preset from:label="concat($seed, '!')"></x-preset>
+</template>
+${borrowedChildAuthor.replace('<x-preset from:label="$label"></x-preset>', '<x-outer-preset from:seed="$label"></x-outer-preset>')}
+<x-page></x-page>`,
+  expect: {
+    probe: acceptedChildLineageCase.expect.probe,
+    result: {
+      list: ["direct", "resolved!Preset detail", "conditional"], roots: ["direct", "resolved!", "conditional"],
+      namedSlot: ["li"], defaultSlot: [["strong", "Preset default"]], footer: "Footer",
+    },
+    after: [{
+      action: acceptedChildLineageCase.expect.after[0]!.action,
+      result: {
+        list: ["direct", "changed!Preset detail", "conditional"], roots: ["direct", "changed!", "conditional"],
+        namedSlot: ["li"], defaultSlot: [["strong", "Edited"]], footer: "Footer",
+      },
+    }],
+  },
+} satisfies ConformanceCase;

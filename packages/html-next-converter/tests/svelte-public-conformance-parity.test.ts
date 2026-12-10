@@ -11,9 +11,11 @@ import { sveltePlugin, svelteStyles } from "./helpers/svelte.js";
 
 import { parseComponent } from "@nextwebwg/html-next";
 import { cases, type ConformanceCase } from "../../html-next/tests/conformance/cases.js";
-import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
+import { acceptedChildLineageCase, multiHopAcceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 import { convertComponents } from "../src/index.js";
+import { orderedPresetForwardingCase, typedPresetForwardingCase } from "./fixtures/svelte-preset-forwarding.js";
+import { scopedPresetCase } from "./fixtures/svelte-preset-scoped.js";
 import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
@@ -786,7 +788,9 @@ const regressions: readonly ConverterCase[] = [
     },
   },
 ];
-const successful: readonly ConverterCase[] = [...shared, acceptedChildLineageCase, ...regressions];
+const successful: readonly ConverterCase[] = [
+  ...shared, acceptedChildLineageCase, multiHopAcceptedChildLineageCase, orderedPresetForwardingCase, typedPresetForwardingCase, scopedPresetCase, ...regressions,
+];
 
 type HtmlNode = {
   readonly nodeName: string;

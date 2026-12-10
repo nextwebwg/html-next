@@ -8,7 +8,11 @@
 
 - Rebuild connected native owners when a delegated definition changes, preserving projected controls, compatible state and parent bindings.
 
-- Include single-hop Svelte presets in accepted-child lists when their delegate bindings read declared props and their named slot content is static.
+- Include Svelte presets in accepted-child lists through fixed delegation chains when their delegate bindings read declared props and their named slot content is static.
+
+- Resolve forwarded props in Svelte accepted-child lists at their authored position and keep the delegate's previous write when an input is invalid.
+
+- Give borrowed named Svelte preset snippets the typed outlet props and the declaring preset's checked props.
 
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
