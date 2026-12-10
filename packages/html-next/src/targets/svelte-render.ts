@@ -19,13 +19,14 @@ export const SVELTE_RENDER_SPECIFIER = "./render.svelte";
 // authored HTML attribute or a declared public prop name.
 export const SLOTS_PROP = "\0html-next:slots";
 export const ROOT_OWNER_PROP = "\0html-next:root-owner";
+export const HOST_SCOPE_PROP = "\0html-next:host-scope";
 export const BINDING_INPUTS_PROP = "\0html-next:binding-inputs";
 export const LITERAL_INPUTS_PROP = "\0html-next:literal-inputs";
 export const NATIVE_BINDINGS_PROP = "\0html-next:native-bindings";
 /** A component's `as` lists, by slot (`childList`), and an accepted child's place in one (`ownChild`). */
 export const LISTS_PROP = "\0html-next:lists";
 export const ENTRY_PROP = "\0html-next:entry";
-const INTERNAL_PROPS = [ROOT_OWNER_PROP, BINDING_INPUTS_PROP, LITERAL_INPUTS_PROP, SLOTS_PROP, LISTS_PROP, ENTRY_PROP];
+const INTERNAL_PROPS = [ROOT_OWNER_PROP, HOST_SCOPE_PROP, BINDING_INPUTS_PROP, LITERAL_INPUTS_PROP, SLOTS_PROP, LISTS_PROP, ENTRY_PROP];
 
 /** Helpers a component calls by these names; the expression helpers come from its lowering. */
 export const SVELTE_RENDER_COMPONENTS = ["formatValue", "isString", "isNumber", "isInteger", "isBoolean", "rootAttributes",
@@ -55,7 +56,7 @@ ${expressionHelpersSource()}
  * programmatic Svelte attachments and delegated native bindings. An authored spread can carry
  * style-scope classes and HTML attribute spellings safe for Svelte's property lookup.
  */
-export function rootAttributes(rest: () => Record<string, unknown>, options: { metadataOnly?: boolean; scope?: string; forwardBindings?: boolean; omit?: readonly string[]; clientOmit?: readonly string[]; server?: () => Record<string, unknown> } = {}): () => Record<string, unknown> {
+export function rootAttributes(rest: () => Record<string, unknown>, options: { metadataOnly?: boolean; scope?: string; forwardBindings?: boolean; omit?: readonly string[]; clientOmit?: readonly string[]; server?: () => Record<string, unknown> } = {}): (omit?: string) => Record<string, unknown> {
   const attach = createAttachmentKey();
   const prototype = (element: Element) => { if (options.metadataOnly) roots.add(element); };
   const attrs = $derived.by(() => {
@@ -76,19 +77,24 @@ export function rootAttributes(rest: () => Record<string, unknown>, options: { m
     // The attachment key is a symbol, which Svelte's element types leave out.
     return attrs as Record<string, unknown>;
   });
-  return () => attrs;
+  return (omit?: string) => {
+    if (omit === undefined || !Object.hasOwn(attrs, omit)) return attrs;
+    const result = { ...attrs };
+    Reflect.deleteProperty(result, omit);
+    return result;
+  };
 }
 
-const prototypeAttachment = createAttachmentKey();
+const specialAttributeAttachment = createAttachmentKey();
 
-/** Svelte's attribute alias table inherits prototype names; write those through the DOM after folding. */
-export function nativeAttributes(input: Record<string, unknown>): Record<string, unknown> {
+/** Write prototype names and attribute-only output values through the DOM after folding. */
+export function nativeAttributes(input: Record<string, unknown>, outputValue = false): Record<string, unknown> {
   let special: Map<string, unknown> | undefined;
   let attrs: Record<string | symbol, unknown> | undefined;
   for (const name in input) {
     if (!Object.hasOwn(input, name)) continue;
     const lower = name.toLowerCase();
-    if (lower !== "constructor" && lower !== "__proto__") continue;
+    if (lower !== "constructor" && lower !== "__proto__" && !(outputValue && lower === "value")) continue;
     special ??= new Map();
     attrs ??= Object.assign(Object.create(null) as Record<string | symbol, unknown>, input);
     special.set(lower, input[name]);
@@ -98,7 +104,7 @@ export function nativeAttributes(input: Record<string, unknown>): Record<string,
   const values = special;
   if (typeof document === "undefined") {
     for (const [name, value] of values) attrs[name] = value;
-  } else attrs[prototypeAttachment] = (element: Element) => {
+  } else attrs[specialAttributeAttachment] = (element: Element) => {
     for (const [name, value] of values) {
       if (value == null || value === false) element.removeAttribute(name);
       else element.setAttribute(name, value === true ? "" : String(value));
@@ -427,6 +433,10 @@ export function setProperty(name: string, read: () => unknown) {
 export function decorate(decorations: readonly { readonly kind: "class" | "style" | "attribute"; readonly name: string; readonly read: () => unknown }[], options: { scope?: string; hashed?: boolean; ordered?: boolean } = {}) {
   return (element: Element) => {
     const scope = [options.scope, options.hashed ? element.getAttribute("class") : null].filter(Boolean).join(" ");
+    const scopeTokens = scope.split(/\\s+/).filter(Boolean);
+    const preserveScope = () => {
+      if (scopeTokens.some(token => !element.classList.contains(token))) element.classList.add(...scopeTokens);
+    };
     if (options.ordered) {
       const previous: unknown[] = [];
       $effect(() => {
@@ -445,6 +455,7 @@ export function decorate(decorations: readonly { readonly kind: "class" | "style
             if (text == null) element.removeAttribute(attribute); else element.setAttribute(attribute, text);
           } else (element as HTMLElement).style.setProperty(decoration.name, value == null ? "" : String(value));
         }
+        preserveScope();
       });
       return;
     }
@@ -456,7 +467,10 @@ export function decorate(decorations: readonly { readonly kind: "class" | "style
         const output = decoration.kind === "class" ? Boolean(value) : value == null ? decoration.kind === "attribute" ? null : "" : String(value);
         if (output === last) return;
         last = output;
-        if (decoration.kind === "class") element.classList.toggle(decoration.name, output as boolean);
+        if (decoration.kind === "class") {
+          element.classList.toggle(decoration.name, output as boolean);
+          preserveScope();
+        }
         else if (decoration.kind === "attribute") {
           const written = scope === "" ? output : output == null ? scope : String(output) + " " + scope;
           if (written == null) element.removeAttribute("class"); else element.setAttribute("class", String(written));

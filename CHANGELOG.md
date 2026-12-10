@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
+
 - Run the manual converter corpus on the same GitHub-hosted Linux pool as required browser checks.
 
 - Place implicit Svelte consumer children at the first repeated plain outlet and show fallback at later outlets.

@@ -24,7 +24,7 @@ import { condenseWhitespace, escapeHtml, isEdgeSpace, literalAttribute, isScript
 import { inputScope, Lowering, category, mayProduceInvalidResult, present, provenSlotProp, type Scope, slotPropStatic, type Static, typeOf, typeScript } from "./vue-lowering.js";
 import { declaredReferenceGuard, handlerDestinationCheck, increment, provenWrite, refusing, writeCheck } from "./type-guards.js";
 import { CONTROL_CAPTURE_CONTEXT } from "./svelte-control.js";
-import { BINDING_INPUTS_PROP, ENTRY_PROP, LISTS_PROP, LITERAL_INPUTS_PROP, NATIVE_BINDINGS_PROP, ROOT_OWNER_PROP, SLOTS_PROP, SVELTE_RENDER_COMPONENTS, SVELTE_RENDER_EXPORTS, SVELTE_RENDER_SPECIFIER } from "./svelte-render.js";
+import { BINDING_INPUTS_PROP, ENTRY_PROP, HOST_SCOPE_PROP, LISTS_PROP, LITERAL_INPUTS_PROP, NATIVE_BINDINGS_PROP, ROOT_OWNER_PROP, SLOTS_PROP, SVELTE_RENDER_COMPONENTS, SVELTE_RENDER_EXPORTS, SVELTE_RENDER_SPECIFIER } from "./svelte-render.js";
 import { BINDING_INPUTS_PROP as STATUS_INPUTS_PROP } from "../prop-inputs.js";
 import { formatSvelteScript, jsxAttributeRecord } from "./vue-format.js";
 import { invocationSchema } from "./invocation-attributes.js";
@@ -209,6 +209,7 @@ interface RenderContext {
   /** The scoped styles' root and limits: the root's tag, and each invoked component's, as classes. */
   readonly hostClass: boolean;
   readonly styledComponents: ReadonlySet<string>;
+  readonly receivesHostScope: boolean;
   /** Scope classes the root takes through its attribute spread, when no class binding writes them. */
   rootScope?: string;
   htmlSites: number;
@@ -926,6 +927,16 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
   const controlledNames = new Set(node.attributes.filter((attribute) => attribute.kind === "property" ||
     attribute.kind === "attribute" && attribute.twoWay)
     .map((attribute) => attribute.name));
+  const inheritedOutputValue = root && node.name === "output" && context.rootBindings?.includes("value") === true;
+  const outputValue = node.name === "output" && (inheritedOutputValue || forwards || node.attributes.some(attribute => attribute.name === "value"));
+  let outputBinding: string | undefined;
+  if (inheritedOutputValue) {
+    const read = `${context.nativeBindingReadName}("value")`;
+    const candidate = context.freshIdentifier("htmlNextOutputValue");
+    const value = lowering.attribute({ kind: "id", name: candidate }, unknownValueScope(candidate), "value");
+    outputBinding = `{...((${candidate}: unknown) => ${candidate} === Symbol.for('html-next.invalid-result') ? {} : { value: ${value} })(${read} === undefined ? Symbol.for('html-next.invalid-result') : ${read}!())}`;
+    if (!forwards) literals.push(outputBinding);
+  }
   if (root && node.name === "select" && !controlledNames.has("value") && !context.rootBindings?.includes("value")) {
     context.usesAttributeBinding = true;
     context.rootAttributeBindings.add("value");
@@ -938,9 +949,13 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
   const authoredClass = root ? node.attributes.find((attribute) => attribute.kind === "literal" && attribute.name === "class") : undefined;
   // The scoped styles' root and limits are the root's and each invoked component's tag, as classes.
   const scopeClasses = [
-    ...(root && context.hostClass ? [context.definition.contract.tag] : []),
+    ...(root && !component && context.hostClass ? [context.definition.contract.tag] : []),
     ...(component && context.styledComponents.has(node.name) ? [node.name] : []),
   ];
+  // Delegated scope crosses the boundary separately from ordered class writes.
+  const inheritedScope = root && context.receivesHostScope ? `(rest[${quote(HOST_SCOPE_PROP)}] as string | undefined)` : undefined;
+  const scopeText = inheritedScope === undefined ? quote(scopeClasses.join(" "))
+    : `[${quote(scopeClasses.join(" "))}, ${inheritedScope}].filter(Boolean).join(" ")`;
   const authoredStyle = root ? node.attributes.find((attribute) => attribute.kind === "literal" && attribute.name === "style") : undefined;
   const rootScope = root ? scope as RootScope : undefined;
   const reflectedNames = new Set(rootScope?.props.map((prop) => propAttribute(rootScope.tag, prop)) ?? []);
@@ -1032,9 +1047,10 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     try {
     if (attribute.kind === "forward") {
       const ordinarySelect = root && node.name === "select" && !context.rootBindings?.includes("value");
-      const omitted = root && !component ? [...new Set([...(context.rootBindings ?? []), ...node.name === "select" ? ["value"] : []])] : [];
+      const omitted = root && !component ? [...new Set([...(context.rootBindings ?? []).filter(name => !(inheritedOutputValue && name === "value")), ...node.name === "select" ? ["value"] : []])] : [];
       const forwarded = `forwardedAttributes(rest${omitted.length > 0 ? `, ${JSON.stringify(omitted)}` : ""})`;
       literals.push(`{...${htmlInputs === undefined ? forwarded : `htmlAttributeInputs(${forwarded}, ${htmlInputs})`}}`);
+      if (outputBinding !== undefined) literals.push(outputBinding);
       if (ordinarySelect) {
         context.usesAttributeBinding = true;
         const candidate = context.freshIdentifier("htmlNextSelectAttribute");
@@ -1070,12 +1086,12 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
         literals.push(`{...(typeof document === 'undefined' ? { ${attribute.name}: ${value} } : { ${attribute.name === "checked" ? "defaultChecked" : "defaultValue"}: ${value} })}`);
         continue;
       }
-      if (root && (attribute.name === "class" || attribute.name === "style" || reflectedNames.has(attribute.name))) continue;
+      if (root && (attribute.name === "class" && (component || inheritedScope === undefined) || attribute.name === "style" || reflectedNames.has(attribute.name))) continue;
       if (node.name === "option" && context.boundSelect && attribute.name === "selected") {
         bindings.push(`{...(typeof document === 'undefined' && (${context.boundSelect}) ? {} : { selected: true })}`);
         continue;
       }
-      if (root && !component && context.rootBindings?.includes(attribute.name) === true) {
+      if (root && !component && context.rootBindings?.includes(attribute.name) === true && !(inheritedOutputValue && attribute.name === "value")) {
         context.usesAttributeBinding = true;
         literals.push(`{...(typeof document === 'undefined' ? { ${objectKey(attribute.name)}: ${quote(attribute.value)} } : {})}`);
         if (!nativeControlBinding(node.name, attribute.name)) bindings.push(`{@attach ${context.bindingHelperName}(${quote(attribute.name)}, () => ${quote(attribute.value)})}`);
@@ -1163,7 +1179,15 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
           bindings.push(componentPropAttribute(declared[0], value));
           bindings.push(`{@attach (element: Element) => attachGenericBinding(element, ${bindingWriter(attribute)})}`);
         } else if (nativeControlBinding(node.name, attribute.name)) controlBinding(attribute);
-        else {
+        else if (outputValue && attribute.name === "value") {
+          const read = conformingRead(attribute.expressionPlan, scope, context, lowering.attribute(attribute.expressionPlan.ast, scope, attribute.name));
+          const literal = node.attributes.find(entry => entry.kind === "literal" && entry.name === "value");
+          const initial = literal?.kind === "literal" ? quote(literal.value) : "Symbol.for('html-next.invalid-result')";
+          const value = read.invalid ? retained(context, read.source, initial) : read.source;
+          bindings.push(`{...((candidate: unknown) => candidate === Symbol.for('html-next.invalid-result') ? {} : { value: candidate })(${value})}`);
+          context.usesControls = true;
+          bindings.push(`{@attach (element: Element) => attachGenericBinding(element, ${bindingWriter(attribute)})}`);
+        } else {
           // Ordinary elements reflect the attribute, and feed their native value back on input.
           context.usesAttributeBinding = true;
           context.usesControls = true;
@@ -1265,6 +1289,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
   if (nativeBindings.length > 0) bindings.push(`{...{ ${quote(NATIVE_BINDINGS_PROP)}: { ${nativeBindings.join(", ")} } }}`);
   if (root && !component) {
     for (const name of context.rootBindings ?? []) {
+      if (inheritedOutputValue && name === "value") continue;
       const read = `${context.nativeBindingReadName}(${quote(name)})`;
       const source = `(${read} === undefined ? Symbol.for('html-next.invalid-result') : ${read}!())`;
       const literal = node.attributes.find((entry) => entry.kind === "literal" && entry.name === name);
@@ -1351,14 +1376,21 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     // Every converted root bounds the styles of the components around it, as Vue's does: a slot's
     // `:slotted()` rules stop at a projected component, its root included. A delegated root's is its child's.
     if (!component) attributes.push(`${VUE_ROOT_ATTRIBUTE}=""`);
-    attributes.push("{...rootAttrs()}");
-    if (component) attributes.push(`{...{ ${quote(ROOT_OWNER_PROP)}: true }}`);
+    attributes.push(inheritedOutputValue ? '{...rootAttrs("value")}' : "{...rootAttrs()}");
+    if (component) {
+      attributes.push(`{...{ ${quote(ROOT_OWNER_PROP)}: true }}`);
+      if (context.hostClass || inheritedScope !== undefined) {
+        const own = context.hostClass ? context.definition.contract.tag : "";
+        const delegated = inheritedScope === undefined ? quote(own) : `[${quote(own)}, ${inheritedScope}].filter(Boolean).join(" ")`;
+        attributes.push(`{...{ ${quote(HOST_SCOPE_PROP)}: ${delegated} }}`);
+      }
+    }
     attributes.push(rootScope!.preservesRootFocus
       ? "{@attach (element: Element) => { rootElement = element; if (rootFocusPending) { (element as HTMLElement).focus({ preventScroll: true }); rootFocusPending = false; } return () => { rootFocusPending ||= element.ownerDocument.activeElement === element; if (rootElement === element) rootElement = undefined; }; }}"
       : component
       ? "{@attach (element: Element) => { rootElement = element; return () => { if (rootElement === element) rootElement = undefined; }; }}"
       : "bind:this={rootElement}");
-    if (!forwards && authoredClass?.kind === "literal" && !decoratesClasses) {
+    if (!forwards && (component || inheritedScope === undefined) && authoredClass?.kind === "literal" && !decoratesClasses) {
       const base = forwards && ownsClasses ? "undefined" : classBaseSource(node, root, scopeClasses);
       if (component) attributes.push(`class={${base}}`);
       else {
@@ -1368,7 +1400,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
         attributes.push(`{@attach ${context.bindingHelperName}("class", () => ${base})}`);
       }
     }
-    else if (!forwards && !decoratesClasses && scopeClasses.length > 0) context.rootScope = scopeClasses.join(" ");
+    else if (!forwards && !component && inheritedScope === undefined && !decoratesClasses && scopeClasses.length > 0) context.rootScope = scopeClasses.join(" ");
     if (!forwards && authoredStyle?.kind === "literal" && !decoratesStyles) {
       attributes.push(`style={${quote(authoredStyle.value)}}`);
     }
@@ -1403,7 +1435,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
         const base = forwards && ownsClasses ? "undefined" : classBaseSource(node, root, scopeClasses);
         context.usesAttributeBinding = true;
         if (root) context.rootAttributeBindings.add("class");
-        attributes.push(`{...(typeof document === 'undefined' ? { class: classText(${base}, ${rules}, ${quote(scopeClasses.join(" "))}) } : {})}`);
+        attributes.push(`{...(typeof document === 'undefined' ? { class: classText(${base}, ${rules}, ${scopeText}) } : {})}`);
         attributes.push(`{@attach ${context.bindingHelperName}("class", () => ${base})}`);
       }
       if (decoratesStyles) {
@@ -1412,7 +1444,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
         const empty = literal?.kind === "literal" ? quote("") : root ? `(rest.style == null || rest.style === false ? undefined : ${quote("")})` : "undefined";
         attributes.push(`style={(typeof document === 'undefined' ? styleText(${forwards ? quote("") : base}, ${rules}) : ${base}) || ${empty}}`);
       }
-      attributes.push(`{@attach decorate(${rules}, { ${orderedAttributeWrites(node.attributes) ? "ordered: true, " : ""}scope: ${quote(scopeClasses.join(" "))}, hashed: ${context.styleOwner !== undefined} })}`);
+      attributes.push(`{@attach decorate(${rules}, { ${orderedAttributeWrites(node.attributes) ? "ordered: true, " : ""}scope: ${scopeText}, hashed: ${context.styleOwner !== undefined} })}`);
     }
   }
   attributes.push(...(forwards ? bindings.slice(capturedBindings) : bindings));
@@ -1427,12 +1459,12 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     attributes.push(htmlInputs === undefined ? `style={${value}}` : `{...htmlAttributeInputs({ style: ${value} }, ${htmlInputs})}`);
   }
 
-  if (forwards && !component && !decoratesClasses && scopeClasses.length > 0) {
+  if (!component && !decoratesClasses && (forwards && scopeClasses.length > 0 || inheritedScope !== undefined)) {
     const attachments = attributes.filter(attribute => attribute.startsWith("{@attach") || attribute.startsWith("bind:"));
     const inputs = attributes.filter(attribute => !attachments.includes(attribute));
     const input = context.freshIdentifier("htmlNextAttributes");
     attributes.splice(0, attributes.length,
-      `{...((${input}: Record<string, any>) => ({ ...${input}, class: [${quote(scopeClasses.join(" "))}, ${input}.class] }))(${jsxAttributeRecord(inputs)})}`,
+      `{...((${input}: Record<string, any>) => { const scope = ${scopeText}; return scope ? { ...${input}, class: [scope, ${input}.class] } : ${input}; })(${jsxAttributeRecord(inputs)})}`,
       ...attachments);
   }
   if (node.ref !== undefined) {
@@ -1457,10 +1489,10 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     });
     attributes.splice(0, attributes.length, `{...(invocationProps(${jsxAttributeRecord(inputs)}, ${htmlInputs}, ${JSON.stringify([STATUS_INPUTS_PROP, BINDING_INPUTS_PROP, LITERAL_INPUTS_PROP])}) as any)}`, ...attachments);
   }
-  if (!component && (forwards || node.attributes.some(attribute => Object.hasOwn(Object.prototype, attribute.name)))) {
+  if (!component && (forwards || outputValue || node.attributes.some(attribute => Object.hasOwn(Object.prototype, attribute.name)))) {
     const attachments = attributes.filter(attribute => attribute.startsWith("{@attach") || attribute.startsWith("bind:"));
     const inputs = attributes.filter(attribute => !attachments.includes(attribute));
-    attributes.splice(0, attributes.length, `{...nativeAttributes(${jsxAttributeRecord(inputs)})}`, ...attachments);
+    attributes.splice(0, attributes.length, `{...nativeAttributes(${jsxAttributeRecord(inputs)}${outputValue ? ", true" : ""})}`, ...attachments);
   }
   if (!component && isVoidElement(node.name)) return layoutElement(name, attributes);
   const previousBoundSelect = context.boundSelect;
@@ -1681,6 +1713,8 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     componentGraph: options.componentGraph, eachKeys: [], listedChildren: new Map(), usesChildOutlets: false, plainSlots, outletProps: [],
     ...(styles.hashed === true ? { styleOwner: definition.contract.tag } : {}),
     hostClass: styles.components !== undefined, styledComponents: new Set(styles.components ?? []),
+    receivesHostScope: [...options.componentGraph?.values() ?? []].some(other =>
+      other.root?.kind === "component" && other.root.tag === definition.contract.tag),
     htmlSites: 0, localHtmlSites: new Set(), optionHtmlSites: new Set(), retentions: new Map(), localRetentions: new Set(),
     usesAttributeBinding: false, usesComponentBindings: false, usesDeclaredFormats: false, usesProperties: false, usesDecorations: false, usesStyleDecorations: false, usesDecorationAttachment: false, rootBindings: options.rootBindings, initialBindingsName: freshIdentifier("htmlNextInitialBindings"), initialBindingReadName: freshIdentifier("htmlNextInitialBinding"), nativeBindingReadName: freshIdentifier("htmlNextNativeBinding"), rootBindingAttributeName: freshIdentifier("htmlNextRootBindingAttribute"), usesControls: false, usesNestedBindings: false, boundSelect: false, controlAttachmentName: freshIdentifier("htmlNextControl"), bindingHelperName: freshIdentifier("boundAttribute"),
     bindingValueName: freshIdentifier("boundValue"), rootAttributeBindings: new Set(),
