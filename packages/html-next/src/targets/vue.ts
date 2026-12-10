@@ -1236,7 +1236,8 @@ export function generateVue(definition: ComponentDefinition, version: string, op
   ].join("");
 
   const styles = compileComponentStylesForVue(definition.css, definition, undefined, options.componentGraph);
-  const preset = presetSource(definition, options.componentGraph, presetLowering, styles.owner);
+  const preset = presetSource(definition, options.componentGraph, presetLowering, styles.owner, states, script);
+  const presetScopeName = preset?.states.length ? identifiers.take("presetScope", "") : undefined;
   const hostStateNames = componentStateNames(definition, options.componentGraph);
   const controlled = (definition.module ?? definition.controller) !== undefined;
   const dispatches = events.length > 0 || controlled;
@@ -1486,6 +1487,10 @@ export function generateVue(definition: ComponentDefinition, version: string, op
     ...(arms === undefined ? [] : [`const root = ${rootValues.length === 1 ? rootValues[0] : `computed(() => ${rootValues.map((name) => `${name}.value`).join(" ?? ")} ?? null)`};`]),
     ...(arms === undefined ? [] : ["preserveRootFocus(root);"]),
     ...states.map(stateSource),
+    ...(presetScopeName === undefined ? [] : [
+      `const ${presetScopeName} = usePresetScope(${quote(contract.tag)});`,
+      ...preset!.states.map(state => `bindPresetState(${presetScopeName}, ${quote(state.name)}, ${stateNames.get(state)});`),
+    ]),
     ...data.flatMap(dataSource),
     ...computedValues.map(stateSource),
     ...(rootWith === undefined ? [] : [`const ${rootWithName} = computed(() => ${rootWith.binding === undefined ? lowering.value(rootWithValue!, names.script)
@@ -1568,12 +1573,13 @@ export function generateVue(definition: ComponentDefinition, version: string, op
     if (index !== -1) body[index] = body[index]!.replace("const props = ", "");
   }
   body.unshift(...lowering.referenceDeclarations());
-  const code = `${body.join("\n")}\n${rootMarkup}\n${preset ?? ""}`;
+  const code = `${body.join("\n")}\n${rootMarkup}\n${preset?.source ?? ""}`;
   const apis = VUE_APIS.filter((api) => new RegExp(`\\b${api}[<(]`).test(code));
   // The shared module holds what every component's host and dispatcher do the same way.
   const shared = [...["createDispatch", "useComponentHost", "useLifecycle", "useDataRead", "runFilteredEvent", "preserveRootFocus",
     "nativeAttrs", "rootMetadata", "checkHydratedRoot", "injectContext", "cycleCheckedComputed", "initializedState", "useReflectedProp", "useScopedSlotName",
-    "inlineTextSegment", "RetainedInlineText", "RetainedSlotValues", "ScopedSlotOutlet", "KeyedBoundary", "useChildList", "useChildEntry", "usePlainSlots", "PlainSlot", "ChildNodes", "ChildSlot", ...Object.values(WRITE_PREDICATES)]
+    "inlineTextSegment", "RetainedInlineText", "RetainedSlotValues", "ScopedSlotOutlet", "KeyedBoundary", "useChildList", "useChildEntry", "usePlainSlots", "PlainSlot", "ChildNodes", "ChildSlot",
+    "presetValue", "usePresetScope", "bindPresetState", ...Object.values(WRITE_PREDICATES)]
     .filter((name) => new RegExp(`\\b${name}\\b`).test(code)),
     ...new Set([...lowering.helpers(), ...presetLowering.helpers(), ...context.usesSlotPropChecks || context.outletProps.length > 0 ? ["warnUnless"] : []])].sort();
   const vueTypes = [...(target.props.length === 0 && target.requests.length === 0 ? [] : ["PropType"]), ...apis.includes("normalizeStyle") ? ["CSSProperties"] : [], ...preset === undefined ? [] : ["Slots"]];
@@ -1588,7 +1594,7 @@ export function generateVue(definition: ComponentDefinition, version: string, op
     ...(!context.usesSlotPropChecks ? [] : [`import { ${SLOT_PROP_IMPORT} } from ${quote(options.helperSpecifier?.("props") ?? VUE_PROPS_SPECIFIER)};`]),
     ...(!context.usesEntryProps && preset === undefined ? [] : [`import { entryProp } from ${quote(options.helperSpecifier?.("props") ?? VUE_PROPS_SPECIFIER)};`]),
     ...(target.props.length === 0 && !context.usesInputStatus && computedValues.length === 0 && seeded.length === 0 && availability.size === 0 ? [] : [`import { ${target.props.length === 0 ? computedValues.length === 0 && seeded.length === 0 && availability.size === 0 && !context.usesInputExpressions ? "" : "BINDING_INPUTS_PROP, " : "checkedProp, vPropValidity, checkPropInput, vuePropInputs, BINDING_INPUTS_PROP, type InputBindings, "}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computedValues.length === 0 ? "" : ", inputComputed"}${computedValues.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length > 0 ? ", copyStateSeed" : ""}${(definition.module ?? definition.controller) === undefined || target.props.length === 0 ? "" : ", propValidityState"}${target.props.some((prop) => prop.contract.select !== undefined) ? ", selectedPropNode" : ""} } from ${quote(options.helperSpecifier?.("props") ?? VUE_PROPS_SPECIFIER)};`]),
-    ...(shared.length === 0 ? [] : [`import { ${shared.join(", ")} } from ${quote(options.helperSpecifier?.("host") ?? VUE_HOST_SPECIFIER)};`]),
+    ...(shared.length === 0 ? [] : [`import { ${shared.join(", ")}${presetScopeName === undefined ? "" : ", type PresetScope"} } from ${quote(options.helperSpecifier?.("host") ?? VUE_HOST_SPECIFIER)};`]),
     ...(options.modulePreparation === undefined ? [] : [`import { usePreparedModule } from ${quote(options.helperSpecifier?.("bindings") ?? VUE_BINDINGS_SPECIFIER)};`]),
     ...(target.requests.length === 0 ? [] : [
       ...(requestHelpers.length === 0 ? [] : [
@@ -1645,7 +1651,7 @@ export function generateVue(definition: ComponentDefinition, version: string, op
     ...(!context.usesStyle ? [] : [`import { styleText } from ${quote(options.helperSpecifier?.("style") ?? "./style/style.js")};`]),
     ...(!context.usesPreservedProps ? [] : [`import { preservePropInput } from ${quote(options.helperSpecifier?.("props") ?? "./props")};`]),
     ...(!context.usesHtmlInputs ? [] : [`import { htmlAttributeInputs, invocationProps } from ${quote(options.helperSpecifier?.("props") ?? "./props")};`]),
-    `defineOptions({ inheritAttrs: false${preset === undefined ? "" : `, htmlNextPreset: ${preset}`} });`,
+    `defineOptions({ inheritAttrs: false${preset === undefined ? "" : `, htmlNextPreset: ${preset.source}`} });`,
     "",
     ...body,
     "</script>",
@@ -1788,7 +1794,8 @@ function entryPropSource(prop: PropContract, read: string, selector?: string): s
 
 // A pure description of the next invocation is available while the accepting component renders,
 // before Vue calls the preset's setup. The preset itself still renders through its ordinary SFC.
-function presetSource(definition: ComponentDefinition, graph: ReadonlyMap<string, ComponentDefinition> | undefined, lowering: Lowering, owner: string | undefined): string | undefined {
+function presetSource(definition: ComponentDefinition, graph: ReadonlyMap<string, ComponentDefinition> | undefined, lowering: Lowering,
+  owner: string | undefined, states: readonly ReactiveDeclaration[], script: Scope): { source: string; states: readonly ReactiveDeclaration[] } | undefined {
   const root = definition.template;
   if (definition.root?.kind !== "component" || graph === undefined || root.flow !== undefined) return undefined;
   const delegates = componentLineage(definition.contract.tag, tag => graph.get(tag)).slice(1);
@@ -1797,10 +1804,14 @@ function presetSource(definition: ComponentDefinition, graph: ReadonlyMap<string
   const target = graph.get(definition.root.tag);
   if (target === undefined) return undefined;
   const entries = Object.entries(definition.contract.props);
+  const seedable = states.filter(state => state.initializer === undefined && (state.expression === undefined || state.expression.ast.kind === "literal"));
+  const stateRead = (name: string): string => `prepared[${quote(name)}]`;
   const scope: Scope = {
     ...referenceContext(definition),
-    code: new Map(entries.map(([name]) => [name, `p[${quote(name)}]`])),
-    types: new Map(entries.map(([name, prop]) => [name, { type: normalizeType(prop.type), nullable: propValueIsNullable(prop) }])),
+    code: new Map([...entries.map(([name]) => [name, `p[${quote(name)}]`] as const),
+      ...seedable.map(state => [state.name, stateRead(state.name)] as const)]),
+    types: new Map([...entries.map(([name, prop]) => [name, { type: normalizeType(prop.type), nullable: propValueIsNullable(prop) }] as const),
+      ...seedable.map(state => [state.name, script.types.get(state.name)!] as const)]),
   };
   const inputs: string[] = [];
   for (const attribute of root.attributes) {
@@ -1851,10 +1862,19 @@ function presetSource(definition: ComponentDefinition, graph: ReadonlyMap<string
     return `p[${quote(name)}] = ${entryPropSource(contract, `g[${quote(name)}]`, source)};`;
   });
   const usesSlots = projected.some(source => /\bslots\[/.test(source));
-  return `(g: Record<string, unknown>, ${usesSlots ? "slots" : "_slots"}: Slots) => { ${lowering.referenceDeclarations().join(" ")}
+  const expression = `{ component: ${componentName(target.contract.tag)}, props: { ${inputs.join(", ")} }, slots: { ${projected.join(", ")} } }`;
+  const used = seedable.filter(state => expression.includes(stateRead(state.name)));
+  const prepare = used.length === 0 ? "" : `const scope = prepare(${quote(definition.contract.tag)});
+    const prepared: Record<string, unknown> = { ${used.map(state => {
+    const initial = state.expression === undefined ? "null" : lowering.value(state.expression.ast, uncheckedReferences(script));
+    return `${propKey(state.name)}: presetValue(scope, ${quote(state.name)}, ${initial})`;
+  }).join(", ")} };`;
+  const source = `(g: Record<string, unknown>, ${usesSlots ? "slots" : "_slots"}: Slots${used.length === 0 ? "" : ", prepare: (tag: string) => PresetScope"}) => { ${lowering.referenceDeclarations().join(" ")}
     const p: Record<string, unknown> = Object.create(null); ${read.join(" ")} void p; void g;
-    return { component: ${componentName(target.contract.tag)}, props: { ${inputs.join(", ")} }, slots: { ${projected.join(", ")} } };
+    ${prepare}
+    return ${expression};
   }`;
+  return { source, states: used };
 }
 
 function presetSlotNode(node: TemplateNode, scope: Scope, lowering: Lowering, owner: string | undefined): string | undefined {
