@@ -16,6 +16,8 @@
 
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
+- Preserve an earlier Angular delegate input when a later forwarded value is rejected, while reporting the invalid forwarded value.
+
 - Prepare React and Preact accepted presets from literal boolean state and update their borrowed slots when that state changes.
 
 - Keep React and Preact presets in accepted child lists when their delegation is independent of local state.
