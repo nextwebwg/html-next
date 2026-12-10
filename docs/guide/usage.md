@@ -674,7 +674,13 @@ Serve these files over HTTP. The runtime handles updates and components added to
 
 ### Browser support {#browser-support}
 
-The live runtime needs native CSS `@scope`: Chrome 118, Safari 17.4, Firefox 146, or later. Vite output uses attribute-based style scoping for older browsers.
+Component styles in the live runtime and compiled native Vite output use CSS `@scope`. In focused package checks, Chrome 117.0.5938.149 and Firefox 145.0 rendered the components and handled interactions. Both omitted the scoped styles in live and compiled output.
+
+Browser support for the `@scope` rule and HTML Next compatibility are separate checks.
+
+- **Chrome 118.0.5993.70 on macOS.** The browser parsed `@scope`. A scoped pseudo-element rule affected its host, so a host style override failed in both live and compiled native fixtures. [Chromium's fix for scoped pseudo-element matching](https://github.com/chromium/chromium/commit/78115dae38d561021d93fea0c22456d899447da1)
+- **Firefox 146.0 on Ubuntu.** The browser parsed `@scope`. A standalone SVG probe showed a style crossing its scope limit. The packed live and compiled native fixtures passed the scoped style and interaction checks with HTML Next's boundary guard. [Firefox SVG scope-limit issue](https://bugzilla.mozilla.org/show_bug.cgi?id=2080046)
+- **Safari 17.4.** WebKit documents native `@scope` support. Exact HTML Next package checks on this version are pending. [WebKit's Safari 17.4 feature notes](https://webkit.org/blog/15063/webkit-features-in-safari-17-4/)
 
 ### Loading and trust
 

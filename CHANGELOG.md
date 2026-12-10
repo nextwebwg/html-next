@@ -10,6 +10,8 @@
 
 - Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
 
+- Document native CSS `@scope` in live and compiled Vite output and distinguish browser feature support from packed runtime observations.
+
 - Document the generated Vue peer floor and the TypeScript range and tested version for the Angular compiler baseline.
 
 - Preserve the direction of text selections made before live or compiled native hydration.
