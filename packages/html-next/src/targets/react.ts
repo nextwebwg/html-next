@@ -9,7 +9,7 @@ import { TypeScriptLowering } from "./typed-lowering.js";
 import { bindingRevertSource, controllerInitials, revertSource, withRevert } from "./state-roots.js";
 import { isScriptIdentifier } from "./shared.js";
 import { fail } from "../diagnostics.js";
-import { compilePath, isEnumeratedBoolean, type ExpressionNode } from "../expression.js";
+import { compilePath, isEnumeratedBoolean, type CompiledExpression, type ExpressionNode } from "../expression.js";
 import { parseDuration } from "../duration.js";
 import { asciiLowerCase, componentName, kebabCase, propAttribute } from "../names.js";
 import { isPreformattedElement, isWhitespaceDiscardingElement } from "../language.js";
@@ -1154,6 +1154,38 @@ function canPrepareProjection(node: TemplateNode): boolean {
     node.children.every(canPrepareProjection);
 }
 
+/** Preview runs outside the mounted component, so only its invocation inputs and template locals are available. */
+function readsMountedScope(node: TemplateNode, mounted: ReadonlySet<string>): boolean {
+  const reads = (plan: CompiledExpression | undefined, names = mounted): boolean =>
+    plan?.dependencies.some((path) => names.has(path.split(".")[0]!)) ?? false;
+  if (node.kind === "text") return reads(node.expressionPlan) || (node.segments ?? []).some((segment) => reads(segment.expressionPlan));
+  if (node.kind === "element" && node.name !== "template" && node.flow?.kind === "match") {
+    return readsMountedScope(elementMatchRoot(node), mounted);
+  }
+
+  const { flow } = node;
+  let inner = mounted;
+  if (flow?.kind === "if" || flow?.kind === "when") {
+    if (reads(flow.testPlan)) return true;
+  } else if (flow?.kind === "with" || flow?.kind === "match") {
+    if ((flow.kind === "with" && flow.binding !== undefined) || reads(flow.expressionPlan)) return true;
+    if (flow.alias !== undefined && mounted.has(flow.alias)) inner = new Set([...mounted].filter((name) => name !== flow.alias));
+  } else if (flow?.kind === "each") {
+    if (reads(flow.listPlan) || reads(flow.limitPlan)) return true;
+    const filter = new Set(mounted);
+    filter.delete(flow.item);
+    if (reads(flow.wherePlan, filter)) return true;
+    filter.delete(flow.index ?? ITERATION_INDEX);
+    if (reads(flow.keyPlan, filter)) return true;
+    inner = filter;
+  }
+  if (node.kind === "slot") return reads(node.of?.expressionPlan, inner) ||
+    (node.props ?? []).some((prop) => reads(prop.expressionPlan, inner)) ||
+    (node.fallback ?? []).some((child) => readsMountedScope(child, inner));
+  return node.attributes.some((attribute) => "expressionPlan" in attribute && reads(attribute.expressionPlan, inner)) ||
+    node.children.some((child) => readsMountedScope(child, inner));
+}
+
 const isWhitespace = (node: TemplateNode): boolean => node.kind === "text" && node.expressionPlan === undefined && node.segments === undefined && /^[\t\n\f\r ]*$/.test(node.value);
 
 function discardsDefaultSlotWhitespace(root: ElementNode): boolean {
@@ -1551,10 +1583,24 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
   const markup = renderNode(root, scope, lowering, imports, new Set(handlers.map((handler) => handler.name)), attachments, renderState,
     { tag: definition.contract.tag, reflections, captureRoot: true, hostState: hostStateNames.length > 0 });
   const delegate = definition.root?.kind === "component" ? options.componentGraph?.get(definition.root.tag) : undefined;
+  const mountedNames = new Set([...code.keys()].filter((name) => !Object.hasOwn(definition.contract.props, name)));
+  const stateSelected = target.props.some(({ contract }) =>
+    contract.select !== undefined && !Object.hasOwn(definition.contract.props, contract.select.from));
   let prepareDelegate = "";
-  if (forwardChildEntry && delegate !== undefined && root.flow === undefined && lists.length === 0 &&
-    states.length + contexts.length + computed.length + data.length + scriptNames.size === 0 && root.children.every(canPrepareProjection)) {
+  const seeds = !forwardChildEntry || delegate === undefined ? [] : states.flatMap((state) => {
+    const expression = state.expression?.ast;
+    return state.initializer === undefined && state.type === "boolean" && expression?.kind === "literal" &&
+      typeof expression.value === "boolean" && readsMountedScope(root, new Set([state.name]))
+      ? [{ name: state.name, value: expression.value }] : [];
+  });
+  let preparedStates: typeof seeds = [];
+  const unavailable = new Set(mountedNames);
+  for (const state of seeds) unavailable.delete(state.name);
+  if (forwardChildEntry && delegate !== undefined && root.flow === undefined && lists.length === 0 && !stateSelected &&
+    !readsMountedScope(root, unavailable) && root.children.every(canPrepareProjection)) {
+    preparedStates = seeds;
     const previewScope = { ...scope, code: new Map(target.props.map((prop) => [prop.name, `previewProps[${quote(prop.name)}]`])) };
+    for (const state of preparedStates) previewScope.code.set(state.name, `__previewState[${quote(state.name)}]`);
     const forwards = root.attributes.some(({ kind }) => kind === "forward");
     const schema = forwards && Object.keys(delegate.contract.props).length > 0 ? invocationSchema(delegate.contract.props, reactAttribute) : undefined;
     const unclaimed = JSON.stringify(["children", "slots", "ref", "htmlNextEntry", "component", "data-component", ...target.props.map(({ name }) => name),
@@ -1569,10 +1615,10 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       given.push(`slots: ${invocationSlotsSource(delegate.contract.tag, groups, previewScope, lowering, imports, new Set(), attachments, previewState)}`);
       if (previewState.usesSlotPropChecks) renderState.usesSlotPropChecks = true;
     }
-    prepareDelegate = `, delegate: (props: Record<string, any>, previewProps: Record<string, any>) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
+    const seed = preparedStates.length === 0 ? "" : `, seed: { ${preparedStates.map(({ name, value }) => `${propKey(name)}: ${value}`).join(", ")} }`;
+    prepareDelegate = `${seed}, delegate: (props: Record<string, any>, previewProps: Record<string, any>${seed === "" ? "" : ", __previewState: Readonly<Record<string, boolean>>"}) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
   }
-  const readChildProps = !markChild || target.props.length === 0 || target.props.some(({ contract }) =>
-    contract.select !== undefined && !Object.hasOwn(definition.contract.props, contract.select.from)) ? ""
+  const readChildProps = !markChild || target.props.length === 0 || stateSelected ? ""
     : `, read: (given: Readonly<Record<string, unknown>>) => {
       const resolved: Record<string, unknown> = {};
       ${propInputOrder(target.props).map(({ name, contract }) => {
@@ -2100,7 +2146,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       ...(stateWritesName === "" ? [] : [`    written: () => ${stateWritesName}.current.splice(0),`]),
       `    computed: { ${[
         ...computed.map((value) => `${propKey(value.name)}: () => ${controllerComputedNames.get(value.name)!}.get()`),
-        ...lists.map((list) => `${propKey(list.as)}: () => ${listNames.get(list.as)!}`),
+        ...lists.map((list) => `${propKey(list.as)}: () => htmlNextLists.read(${quote(list.as)})`),
         ...contexts.map((value) => `${propKey(value.as ?? value.name)}: () => (${contextEntries.get(value.as ?? value.name)!}.read === undefined ? ${valueNames.get(value.as ?? value.name)!} : ${contextEntries.get(value.as ?? value.name)!}.read!())`),
       ].join(", ")} },`,
       ...(computed.length + initializedStates.length + contexts.length === 0 ? [] : [`    availability: { ${[
@@ -2128,6 +2174,8 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       return handler === undefined ? "undefined" : `() => ${handlerNames.get(name!)!}(${handlerTakesEvent.has(handler) ? `new Event(${quote(type)})` : ""})`;
     }).join(", ")});`]),
     ...(!claimSlots ? [] : [`  const htmlNextSlots = useSlotClaims(${!acceptedBy ? "" : `useChildEntry(_htmlNextEntry, ${name}.htmlNextChild, props${providedContexts.size === 0 ? "" : `, (htmlNextContent: ReactNode) => ${provide("<>{htmlNextContent}</>")}`})`});`]),
+    ...(preparedStates.length === 0 ? [] : [`  ${lowering.use("usePresetPreviewState")}(_htmlNextEntry, ${quote(definition.contract.tag)}, { ${preparedStates.map((state) =>
+      `${propKey(state.name)}: ${valueNames.get(state.name)!}`).join(", ")} });`]),
     // Server rendering reads how many head-declaring components enclose each one from this context.
     `  return (${definition.head !== undefined ? `<HeadDepth value={headDepth}>${componentMarkup}</HeadDepth>` : componentMarkup});`,
     "}",

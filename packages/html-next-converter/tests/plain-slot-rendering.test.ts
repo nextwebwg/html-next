@@ -4,6 +4,7 @@ import { it } from "vitest";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { plainSlotExpected } from "../../html-next/tests/fixtures/plain-slot-ownership.js";
 import { borrowedChildAuthor, borrowedChildSource } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
+import { presetPreviewDefinitions } from "../../html-next/tests/fixtures/preset-preview-dependencies.js";
 import { plainSlotRendering } from "./fixtures/plain-slot-rendering.js";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -53,6 +54,50 @@ for (const target of ["react", "preact"] as const) for (const consumer of ["auth
       assert.deepEqual(all.filter(({ tagName }) => tagName === "strong").map(text), ["4"]);
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+
+  it(`${target} ${consumer} resolves a preset with unrelated local state before rendering`, async () => {
+    const { directory, html } = await plainSlotRendering(target, (entry) => `
+      import { XPage, XList, XPreset } from ${JSON.stringify(entry)};
+      function App() { return ${consumer === "authored" ? "<XPage />" : '<XList><XPreset label="resolved" /></XList>'}; }
+    `, { "preview.html": presetPreviewDefinitions(false) });
+    try {
+      const all = elements(parseFragment(html));
+      const selected = consumer === "authored" ? ["direct", "resolvedPreset detail", "conditional"] : ["resolvedPreset detail"];
+      assert.deepEqual(all.filter(({ tagName }) => tagName === "li").map(text), selected);
+      assert.deepEqual(all.filter(({ tagName }) => tagName === "strong").map(text),
+        consumer === "authored" ? ["direct", "resolved", "conditional"] : ["resolved"]);
+      assert.equal(all.filter(({ tagName }) => tagName === "input").length, 1);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+}
+
+const mountedPresetSources = [
+  { name: "conditional input", source: presetPreviewDefinitions(true), field: "state-selected", title: undefined },
+  { name: "match wrapper", field: "resolved", title: "on", source: presetPreviewDefinitions(false)
+    .replace('type="boolean" value="false"', 'type="boolean" value="true"')
+    .replace('<em slot="detail">Preset detail</em>', `<em slot="detail" $match="$label as local" from:title="$local ? 'on' : 'off'"><b $else>Preset detail</b></em>`) },
+];
+
+for (const target of ["react", "preact"] as const) {
+  for (const consumer of ["authored", "public"] as const) {
+    it.each(mountedPresetSources)(`${target} ${consumer} prepares seeded preset state for $name`, async ({ source, field, title }) => {
+      const { directory, html } = await plainSlotRendering(target, (entry) => `
+        import { XPage, XList, XPreset } from ${JSON.stringify(entry)};
+        function App() { return ${consumer === "authored" ? "<XPage />" : '<XList><XPreset label="resolved" /></XList>'}; }
+      `, { "preview.html": source });
+      try {
+        const all = elements(parseFragment(html));
+        assert.deepEqual(all.filter(({ tagName }) => tagName === "li").map(text),
+          consumer === "authored" ? ["direct", field + "Preset detail", "conditional"] : [field + "Preset detail"]);
+        const detail = all.find(({ tagName }) => tagName === "em")!;
+        assert.equal(detail.parentNode?.nodeName, "li");
+        assert.equal(detail.attrs.find(({ name }) => name === "title")?.value, title);
+        const input = all.find(({ tagName }) => tagName === "input")!;
+        assert.equal(input.parentNode?.nodeName, "strong");
+        assert.equal(text(input.parentNode!), field);
+      } finally { await rm(directory, { recursive: true, force: true }); }
+    });
+  }
 }
 
 for (const target of ["react", "preact"] as const) it(`${target} server output shares plain nodes and repeats lazy templates`, async () => {

@@ -12,6 +12,10 @@
 
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
+- Prepare React and Preact accepted presets from literal boolean state and update their borrowed slots when that state changes.
+
+- Keep React and Preact presets in accepted child lists when their delegation is independent of local state.
+
 - Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.
 
 - Include prop-driven Vue presets in accepted child lists with their resolved delegate props, and let a borrowed named outlet place the preset's content while its default content stays at the delegate's root.

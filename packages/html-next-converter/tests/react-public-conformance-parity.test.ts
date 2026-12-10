@@ -13,6 +13,7 @@ import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } 
 
 import { cases } from "../../html-next/tests/conformance/cases.js";
 import { acceptedChildLineageCase } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
+import { independentPresetPreviewCase } from "../../html-next/tests/fixtures/preset-preview-dependencies.js";
 import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 import { convertComponents } from "../src/index.js";
 import { conformanceScene } from "./helpers/conformance-scene.js";
@@ -21,7 +22,7 @@ const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
 const nodeModulesPath = fileURLToPath(new URL("../node_modules", import.meta.url));
 const livePath = fileURLToPath(new URL("../../html-next/src/live.ts", import.meta.url));
 const baseStyle = "<style>html { color-scheme: light; } body { margin: 8px; font: 16px/1.4 Arial, sans-serif; }</style>";
-const successful = [...cases.filter((testCase) => "probe" in testCase.expect), acceptedChildLineageCase];
+const successful = [...cases.filter((testCase) => "probe" in testCase.expect), acceptedChildLineageCase, independentPresetPreviewCase];
 
 type HtmlNode = {
   readonly nodeName: string;
