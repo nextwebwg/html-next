@@ -242,6 +242,8 @@ const inProjection = (block: Block | undefined): boolean =>
  */
 interface Invocation {
   readonly ordered: boolean;
+  /** A fresh delegated root can use unclaimed caller bindings while its props are first parsed. */
+  readonly initialAttributes: boolean;
   /** Dependent props must see the effective selector after the ordered attribute replay. */
   readonly selected: readonly string[];
   readonly names: readonly (readonly [string, string])[];
@@ -1359,6 +1361,9 @@ class Planner {
     const accepts = (block.projection === true ? path.length === 1 : block.listing === true && path.length <= 1) ? this.accepts(node) : [];
     block.invocations.push({
       site, ordered: forwards,
+      initialAttributes: !forwards && invoked.definition.root?.kind === "component" &&
+        invoked.definition.template.attributes.some(attribute => attribute.kind === "forward") &&
+        block.bindings.slice(restStart).some(binding => binding.kind === "attribute" || binding.kind === "url"),
       selected: node.attributes.some(attribute => attribute.kind === "forward") ? Object.keys(contract.props).filter(name => {
         const selector = contract.props[name]!.select?.from;
         return selector !== undefined && contract.props[selector] !== undefined;
@@ -2041,12 +2046,14 @@ export function emitBlocks(
       `{ const accepted = propValue(${prop.type}, ${value}); if (${status === undefined ? "" : `!${status}.ready || `}accepted !== NONCONFORMING) r.t${index}_${at} = { value: accepted${status === undefined ? "" : `, status: ${status}`} }; }`,
     ];
     const initialExpressions = new Map<string, string>();
-    const initialDefaults = [...invocation.attributes, ...invocation.html].filter(([name]) => name === "class" || name === "style")
+    const initialDefaults = (invocation.ordered ? [...invocation.attributes, ...invocation.html].filter(([name]) => name === "class" || name === "style")
+      : invocation.attributes)
       .map(([name, value]) => `[${JSON.stringify(name)}, ${JSON.stringify(value)}]`);
-    const initialWrites = !invocation.ordered ? [] : [...initialDefaults, ...block.bindings.flatMap((binding, at) => {
+    const initialWrites = !invocation.ordered && !invocation.initialAttributes ? [] : [...initialDefaults, ...block.bindings.flatMap((binding, at) => {
       if (binding.receiver !== index) return [];
       if (binding.kind === "forward") return ["attributes"];
-      if (!["prop", "attribute", "url", "class", "style"].includes(binding.kind)) return [];
+      if (binding.kind !== "attribute" && binding.kind !== "url" &&
+        (!invocation.ordered || !["prop", "class", "style"].includes(binding.kind))) return [];
       let value = convertible(binding.expression);
       if (binding.kind !== "prop" && !binding.expression.key.startsWith("literal:")) {
         const cached = initialExpressions.get(binding.expression.key);
@@ -2064,6 +2071,8 @@ export function emitBlocks(
     // A hydrating block adopts the server's root of the component, and the content it projected there.
     const make = projection === undefined ? undefined
       : hydrate ? `m${projection.id}(d, undefined, r, ay ? ${site} : undefined)` : `m${projection.id}(d${projection.needsParent === true ? ", undefined, r" : ""})`;
+    const adoption = `ay${make === undefined ? "" : " && !j.n.firstChild"}`;
+    const attributes = `{ ${invocation.attributes.map(([name, value]) => `${objectKey(name)}: ${JSON.stringify(value)}`).join(", ")} }`;
     const ref = invocation.ref;
     const refKey = ref === undefined ? "" : JSON.stringify(ref.name);
     // What the parent bound on the invocation moves with the component's root when a root switch replaces it.
@@ -2102,11 +2111,14 @@ export function emitBlocks(
           : `    { const t = propText(${prop.type}, y${at}, ${JSON.stringify(prop.attribute)}); if (t !== null) H[${JSON.stringify(prop.name)}] = t; }`,
       ]),
       ...invocation.ordered ? [`    const W = initialInvocationInputs([${initialWrites.join(", ")}], ${JSON.stringify(invocation.names)});`] : [],
+      // Adopted roots keep their carried inputs. A fresh delegated root needs these caller
+      // attributes before the delegate uses them to choose how to parse its first props.
+      ...invocation.initialAttributes ? [`    const A = ${hydrate ? `${adoption} ? ${attributes} : ` : ""}initialInvocationInputs([${initialWrites.join(", ")}], []).attributes;`] : [],
       ...invocation.content === undefined ? [] : [
         `    const k = document.createElement("div"), y = ${convertible(invocation.content.expression)};`,
         `    if (y !== NONCONFORMING) ${invocation.content.kind === "html" ? "writeHtml(k, toText(y))" : "k.textContent = toText(y)"};`,
       ],
-      `    r.h${index} = ${hydrate ? `(ay${make === undefined ? "" : " && !j.n.firstChild"} ? ${adoptCall} : ${call})` : call}(I, ${invocation.factory}, ${site}, { attributes: ${invocation.ordered ? "W.attributes" : `{ ${invocation.attributes.map(([name, value]) => `${objectKey(name)}: ${JSON.stringify(value)}`).join(", ")} }`}${
+      `    r.h${index} = ${hydrate ? `(${adoption} ? ${adoptCall} : ${call})` : call}(I, ${invocation.factory}, ${site}, { attributes: ${invocation.ordered ? "W.attributes" : invocation.initialAttributes ? "A" : attributes}${
         make !== undefined ? ", ...projected(j.n)" : invocation.content !== undefined ? ", children: [...k.childNodes]" : ""}${invocation.ordered ? ", ...W.props" : hydrate && invocation.props.length > 0 ? ", ...V" : ""} }, ${invocation.ordered ? "W.html" : "H"}, (root, previous) => { ${follow.join(" ")} }, r.z ??= []${acceptedTag});`,
       `    ${site} = r.h${index}.e;`,
       // The shared root carries both markers, and this component's lifecycle rides its owner's.
@@ -2223,7 +2235,9 @@ export function emitBlocks(
           continue;
         }
         let value = shared.get(binding.expression.key);
-        const initial = binding.receiver === undefined || !binding.ordered || binding.kind === "prop" || binding.expression.key.startsWith("literal:") ? -1
+        const initial = binding.receiver === undefined || !(binding.ordered ||
+          block.invocations[binding.receiver]!.initialAttributes && (binding.kind === "attribute" || binding.kind === "url")) ||
+          binding.kind === "prop" || binding.expression.key.startsWith("literal:") ? -1
           : block.bindings.findIndex(other => other.receiver === binding.receiver && other.expression.key === binding.expression.key);
         if (value === undefined) {
           value = `x${temporary++}`;

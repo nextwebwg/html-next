@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, it, vi } from "vitest";
 import { build, createBuilder } from "vite";
 import { JSDOM } from "jsdom";
-import { parseComponent } from "@nextwebwg/html-next";
+import { parseComponent, parseComponentResource } from "@nextwebwg/html-next";
 import { renderComponents } from "@nextwebwg/html-next/server";
 
 import {
@@ -257,6 +257,63 @@ describe("HTML Next unplugin", () => {
     assert.equal(window.document.querySelector("button"), before);
     assert.equal(before.textContent, "3");
     window.close();
+  });
+
+  it.each(["application", "library"] as const)("prepares the bound selector before an accepted preset renders in native %s mode", async (mode) => {
+    const fixture = new URL("../../html-next/tests/fixtures/accepted-selected-forwarding.html", import.meta.url);
+    const source = await readFile(fixture, "utf8");
+    const module = mode === "application" ? componentsModule : componentModule("x-page");
+    for (const step of [2, 1]) {
+      const root = await mkdtemp(join(tmpdir(), "html-next-cold-selector-")); temporary.push(root);
+      const authored = source.replace('<state name="step" type="integer" value="0">', `<state name="step" type="integer" value="${step}">`);
+      assert.notEqual(authored, source);
+      await writeFile(join(root, "app.html"), authored);
+      await writeFile(join(root, "main.js"), `export { createXPage } from ${JSON.stringify(module)};
+        export { getComponentHost } from ${JSON.stringify(new URL("../../html-next/src/runtime.ts", import.meta.url).pathname)};`);
+      await build({ root, configFile: false, logLevel: "silent", plugins: [htmlNext.vite({ entries: ["app.html"], mode, hydrate: true })],
+        resolve: { alias: generatedRuntimeAlias },
+        build: { minify: false, lib: { entry: join(root, "main.js"), formats: ["iife"], name: "ColdSelector", cssFileName: "components", fileName: () => "app.js" } } });
+      const bundle = await readFile(join(root, "dist/app.js"), "utf8");
+      const definitions = parseComponentResource(authored, fixture.pathname).definitions;
+      const server = await renderComponents("<x-page></x-page>", { definitions });
+      const valid = step === 1;
+      const label = valid ? "7" : "";
+      const read = (root: ParentNode) => ["#count", "#list span", "#delegate strong", "#list em", "#delegate em"]
+        .map(selector => root.querySelector(selector)?.textContent);
+      const expected = ["1", `number:${label}`, `number:${label}`, `Borrowed ${label}`, `Owned ${label}`];
+      for (const hydrate of [false, true]) {
+        const { window } = new JSDOM(hydrate ? server.html : "", { runScripts: "dangerously" });
+        try {
+          const { document } = window;
+          const input = document.querySelector("input");
+          if (hydrate) {
+            assert.deepEqual(read(document), expected, "SSR");
+            input!.value = "Edited before hydration";
+          }
+          const warnings: unknown[] = [];
+          window.console.warn = (...args: unknown[]) => { warnings.push(args); };
+          window.eval(bundle);
+          const api = (window as unknown as { ColdSelector: {
+            createXPage(options: object, html?: object, root?: Element): Element;
+            getComponentHost(element: Element, tag: string): { props: { value: { value: unknown; inputValue: unknown; validity: { valid: boolean } } } };
+          } }).ColdSelector;
+          const rendered = api.createXPage({}, undefined, document.body.firstElementChild ?? undefined);
+          if (!hydrate) document.body.append(rendered);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          const delegate = rendered.querySelector("#delegate")!;
+          const prop = api.getComponentHost(delegate, "x-column").props.value;
+          assert.deepEqual(read(rendered), expected, hydrate ? "hydration" : "fresh mount");
+          assert.equal(prop.value, valid ? 7 : null);
+          assert.equal(prop.inputValue, valid ? 7 : "bad");
+          assert.equal(prop.validity.valid, valid);
+          assert.equal(delegate.getAttribute("aria-invalid"), valid ? null : "true");
+          const control = delegate.querySelector("input")!;
+          assert.equal(control.value, hydrate ? "Edited before hydration" : "Original");
+          if (hydrate) assert.equal(control, input);
+          assert.deepEqual(warnings, []);
+        } finally { window.close(); }
+      }
+    }
   });
 
   for (const nested of [false, true]) it(`prepares native producer data and adopts its read without repeating it in the browser${nested ? " through a prepared parent" : ""}`, async () => {
