@@ -1401,7 +1401,9 @@ export function initializedState<T>(
   warn: () => void,
   prepared?: { readonly value: unknown },
 ): Ref<T | null | undefined> & { status(): InputStatus; start(): void } {
-  const cell = ref(prepared?.value as T | null | undefined) as Ref<T | null | undefined>
+  const cell = ref<T>() as Ref<T | null | undefined>
+  // Assign the seed into the owned cell: ref(seed) would reuse a caller's ref.
+  if (prepared !== undefined) cell.value = prepared.value as T
   let initialized = prepared !== undefined
   let seed = initialized ? undefined : cycleCheckedComputed(evaluate)
   let stop: (() => void) | undefined
