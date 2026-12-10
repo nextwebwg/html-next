@@ -85,14 +85,12 @@ const source = `<template component="x-column" status="early" summary="Column.">
     <handler name="toggle"><set name="showId" expr:value="not $showId"></set></handler>
     <handler name="swap"><set name="extra" expr:value="[{ key: 'price', label: 'P' }, { key: 'name', label: 'N' }]"></set></handler>
     <handler name="add"><set name="products" expr:value="[{ id: 1, name: 'Desk lamp', price: 49 }, { id: 2, name: 'Notebook', price: 6.5 }, { id: 3, name: 'Pen', price: 2 }]"></set></handler>
-    <state name="warned" type="boolean" value="false"></state>
     <handler name="note"><set name="first" expr:value="true"></set></handler>
-    <handler name="warn"><set name="warned" expr:value="true"></set></handler>
     <state name="lead" type="boolean" value="true"></state>
     <handler name="unlead"><set name="lead" expr:value="false"></set></handler></defs>
   <main><button type="button" class="toggle" on:click="toggle">Id</button><button type="button" class="swap" on:click="swap">Swap</button>
     <button type="button" class="add" on:click="add">Add</button><button type="button" class="note" on:click="note">Note</button>
-    <button type="button" class="warn" on:click="warn">Warn</button><button type="button" class="unlead" on:click="unlead">Unlead</button>
+    <button type="button" class="unlead" on:click="unlead">Unlead</button>
     <x-datatable from:rows="$products" from:lead="$lead">
       <x-column $if="$showId" field="id" header="Id"></x-column>
       <x-column field="name" header="Name" span="wide"><i slot="note">kept</i></x-column>
@@ -103,8 +101,7 @@ const source = `<template component="x-column" status="early" summary="Column.">
       <x-column $each="column of $extra" $key="$column.key" from:field="$column.key" from:header="$column.label"></x-column>
     </x-datatable>
     <x-notes><x-note $if="$first"><i slot="label">First</i></x-note><x-note><i slot="label">Kept</i><b slot="detail">kept</b></x-note><x-note></x-note></x-notes>
-    <x-datatable $if="$warned" from:rows="[{ id: 1, name: 'A', price: 1 }]"><x-column field="name"></x-column>stray<x-column-preset></x-column-preset>
-      <x-column><span slot="cell">plain</span></x-column></x-datatable><x-more></x-more></main></template>
+    <x-more></x-more></main></template>
 <template component="x-more" status="early" summary="More."><defs>
     <state name="wide" type="boolean" value="false"></state>
     <state name="tags" type="list(string)" value="['p', 'q']"></state>
@@ -123,6 +120,17 @@ const source = `<template component="x-column" status="early" summary="Column.">
 const controller = `export default function initialize(host) {
   return host.effect(() => host.root.setAttribute("data-columns", host.state.columns.map((column) => (column.header ?? column.field ?? "-") + ":" + column.span).join(",")));
 }`;
+
+const runtimeRows = [{ id: 1, name: "A", price: 1 }];
+const runtimeColumns = `<x-datatable rows='${JSON.stringify(runtimeRows)}'>
+  <x-column field="id"></x-column>stray<b>Rejected element</b><x-column-preset></x-column-preset>
+  <x-column><span slot="cell">plain</span></x-column>
+</x-datatable>`;
+const runtimeWarnings = [
+  '`cell` has props, so its content is a `<template slot="cell">`.',
+  "`x-datatable`'s default slot accepts `x-column`; this `<b>` is left out.",
+  "`x-datatable`'s default slot accepts `x-column`; this text is left out.",
+].sort();
 
 /** Each table without marks, comments or runtime attributes, and its first body row's cells, marked to follow their identity. */
 const READ = `Array.from(document.querySelectorAll("table"), (table) => {
@@ -165,6 +173,7 @@ describe.skipIf(!enabled)("columns as markup in converted Vue", () => {
   let fresh = "";
   let hydrate = "";
   let server = "";
+  let runtimeServer = "";
   let plainServer = "";
   let plainHydrate = "";
   let plainFresh = "";
@@ -200,6 +209,9 @@ describe.skipIf(!enabled)("columns as markup in converted Vue", () => {
       await writeFile(file.replace(/\.vue$/, ".ssr.ts"), `${script.content.replace("export default", "const Component =")}\n${template.code}\nexport default Object.assign(Component, { ssrRender });\n`);
     }
     const artifact = manifest.components.find((component) => component.tag === "x-app")!.artifact;
+    const datatable = manifest.components.find((component) => component.tag === "x-datatable")!.artifact;
+    const column = manifest.components.find((component) => component.tag === "x-column")!.artifact;
+    const preset = manifest.components.find((component) => component.tag === "x-column-preset")!.artifact;
     const plain = manifest.components.find(component => component.tag === "x-plain-page")!.artifact;
     const hand = manifest.components.find(component => component.tag === "x-hand-card")!.artifact;
     const single = manifest.components.find(component => component.tag === "x-single-page")!.artifact;
@@ -215,10 +227,30 @@ describe.skipIf(!enabled)("columns as markup in converted Vue", () => {
       return () => { const value = label.value; return h(Fragment, [h(Plain), h(Single), h(Receiving), h("aside", { "data-hand-live": "" }, h(Hand, {}, { cell: () => [h("mark", value), h("input", { value, onInput: event => { label.value = event.target.value; } }), h(Counter)] })),
         h("aside", { "data-hand-empty": "" }, h(Hand, {}, { cell: () => createTextVNode("") }))]); };
     } });`;
+    const columnsConsumer = `import App from "./${artifact}"; import Datatable from "./${datatable}";
+import Column from "./${column}"; import Preset from "./${preset}";
+const ColumnsConsumer = defineComponent({
+  props: { showWarning: Boolean },
+  setup(props) {
+    const warned = ref(props.showWarning);
+    return () => [
+      h(App),
+      h("button", { type: "button", class: "warn", onClick: () => { warned.value = true; } }, "Warn"),
+      warned.value ? h(Datatable, { rows: ${JSON.stringify(runtimeRows)} }, { default: () => [
+        h(Column, { field: "id" }), "stray", h("b", "Rejected element"), h(Preset),
+        h(Column, {}, { default: () => h("span", { slot: "cell" }, "plain") }),
+      ] }) : null,
+    ];
+  },
+});`;
     const options: BuildOptions = { bundle: true, format: "iife", platform: "browser", target: ["es2022"], nodePaths: [nodeModules], plugins: [sfc] };
-    await writeFile(join(out, "entry.ts"), `import { createApp, h } from "vue"; import App from "./${artifact}"; createApp({ render: () => h(App) }).mount("#mount");`);
+    await writeFile(join(out, "entry.ts"), `import { createApp, defineComponent, h, ref } from "vue";
+${columnsConsumer}
+createApp(ColumnsConsumer).mount("#mount");`);
     await build({ ...options, entryPoints: [join(out, "entry.ts")], outfile: fresh = join(directory, "vue.js") });
-    await writeFile(join(out, "hydrate.ts"), `import { createSSRApp, h } from "vue"; import App from "./${artifact}"; createSSRApp({ render: () => h(App) }).mount("#mount");`);
+    await writeFile(join(out, "hydrate.ts"), `import { createSSRApp, defineComponent, h, ref } from "vue";
+${columnsConsumer}
+createSSRApp(ColumnsConsumer).mount("#mount");`);
     await build({ ...options, entryPoints: [join(out, "hydrate.ts")], outfile: hydrate = join(directory, "hydrate.js") });
     await writeFile(join(out, "plain-hydrate.ts"), `import { createSSRApp, createTextVNode, defineComponent, Fragment, h, inject, onUnmounted, provide, ref, useId } from "vue"; import Plain from "./${plain}"; import Hand from "./${hand}"; import Single from "./${single}"; import Receiving from "./${receiving}";
 ${plainConsumer}
@@ -226,19 +258,29 @@ const app = createSSRApp(PlainConsumer); app.mount("#mount"); window.finishPlain
     await build({ ...options, entryPoints: [join(out, "plain-hydrate.ts")], outfile: plainHydrate = join(directory, "plain-hydrate.js") });
     await writeFile(join(out, "plain-fresh.ts"), (await readFile(join(out, "plain-hydrate.ts"), "utf8")).replaceAll("createSSRApp", "createApp"));
     await build({ ...options, entryPoints: [join(out, "plain-fresh.ts")], outfile: plainFresh = join(directory, "plain-fresh.js") });
-    await writeFile(join(out, "server.ts"), `import { createSSRApp, createTextVNode, defineComponent, Fragment, h, inject, onUnmounted, provide, ref, useId } from "vue"; import { renderToString } from "@vue/server-renderer"; import App from "./${artifact}";
+    await writeFile(join(out, "server.ts"), `import { createSSRApp, createTextVNode, defineComponent, Fragment, h, inject, onUnmounted, provide, ref, useId } from "vue"; import { renderToString } from "@vue/server-renderer";
 import Plain from "./${plain}"; import Hand from "./${hand}"; import Single from "./${single}"; import Receiving from "./${receiving}";
+${columnsConsumer}
 ${plainConsumer}
-export const render = () => renderToString(createSSRApp({ render: () => h(App) }));
+export const render = (showWarning = false) => renderToString(createSSRApp(ColumnsConsumer, { showWarning }));
 export const renderPlain = () => renderToString(createSSRApp(PlainConsumer));`);
     const serverBuild = await build({ entryPoints: [join(out, "server.ts")], bundle: true, format: "esm", platform: "node", write: false, nodePaths: [serverModules, nodeModules], plugins: [ssrSfc] });
     const serverModule = join(directory, "server.mjs");
     await writeFile(serverModule, serverBuild.outputFiles[0]!.text);
-    const module = await import(pathToFileURL(serverModule).href) as { render(): Promise<string>; renderPlain(): Promise<string> };
+    const module = await import(pathToFileURL(serverModule).href) as { render(showWarning?: boolean): Promise<string>; renderPlain(): Promise<string> };
     server = await module.render();
+    runtimeServer = await module.render(true);
     plainServer = await module.renderPlain();
   }, 180_000);
   afterAll(async () => { if (directory !== "") await rm(directory, { recursive: true, force: true }); });
+
+  it("renders the accepted preset and filters externally supplied invalid content in SSR", () => {
+    const fallback = runtimeServer.replace(/<!--[\s\S]*?-->/g, "").match(/<table[\s\S]*?<\/table>/g)?.at(-1);
+    assert.ok(fallback);
+    assert.match(fallback, /<caption>3 columns<\/caption>/);
+    assert.match(fallback, /<tbody><tr><td>1<\/td><td>A<\/td><td><\/td><\/tr><\/tbody>/);
+    assert.doesNotMatch(runtimeServer, /stray|Rejected element|>plain</);
+  });
 
   for (const [engine, browserType] of [["Chromium", chromium], ["Firefox", firefox], ["WebKit", webkit]] as const satisfies ReadonlyArray<readonly [string, BrowserType]>) {
     it(`${engine} hydrates shared plain ranges with editable controls through transfers and reconnect`, async () => {
@@ -401,7 +443,12 @@ export const renderPlain = () => renderToString(createSSRApp(PlainConsumer));`);
             if (message.type() === "warning") warnings[name].push(message.text());
           });
         }
-        await pages.live.setContent(`${source}<div id="mount"><x-app></x-app></div>`);
+        await pages.live.setContent(`${source}<div id="mount"><x-app></x-app><button type="button" class="warn">Warn</button></div>`);
+        await pages.live.evaluate((markup) => {
+          document.querySelector("button.warn")!.addEventListener("click", () => {
+            document.querySelector("#mount")!.insertAdjacentHTML("beforeend", markup);
+          }, { once: true });
+        }, runtimeColumns);
         await pages.live.addScriptTag({ path: live });
         await pages.live.evaluate(`window.HtmlRuntime.observeDocument(document)`);
         await pages.live.evaluate(LIVE_CONTROLLERS);
@@ -443,18 +490,24 @@ export const renderPlain = () => renderToString(createSSRApp(PlainConsumer));`);
         const notes = await Promise.all(Object.values(pages).map((page) => page.evaluate(`[Array.from(document.querySelectorAll("table")[1].querySelectorAll("td"), (cell) => cell.textContent.trim()), window.keptNote.isConnected]`)));
         assert.deepEqual(notes, Array.from({ length: 3 }, () => [["none", "kept", "none"], true]));
 
-        // The same table and warnings as live, for the stray text, the preset and the plain content of a slot with props.
-        await step("warn", (now) => assert.match(now[2]!, /<tbody><tr><td>A<\/td><td><\/td><\/tr><\/tbody>/));
+        // External consumers supply a direct column, a preset, and a column with an invalid plain cell.
+        await step("warn", (now) => {
+          assert.equal(now.length, 4);
+          assert.match(now[3]!, /^<table><caption>3 columns<\/caption>/);
+          assert.match(now[3]!, /<tbody><tr><td>1<\/td><td>A<\/td><td><\/td><\/tr><\/tbody>/);
+          assert.match(now[3]!, /columns: id:1,name:1,-:1$/);
+          assert.doesNotMatch(now[3]!, /stray|Rejected element|>plain</);
+        });
         const accepting = (list: readonly string[]) => [...new Set(list.filter((text) => /left out|has props/.test(text)).map((text) => text.replace(/^.*?(?=`)/, "")))].sort();
         const left = accepting(warnings.live);
-        assert.equal(left.length, 3);
+        assert.deepEqual(left, runtimeWarnings);
         assert.deepEqual({ vue: accepting(warnings.vue), hydrated: accepting(warnings.hydrated) }, { vue: left, hydrated: left });
         // An accepted child's \`<template slot>\` renders at every outlet; its plain content at the first, then the next when that one goes.
         await step("unlead");
         for (const button of ["widen", "retag", "widen"]) await step(button);
         const final = await tables(pages.live);
-        assert.match(final[3]!, /<tfoot><tr><td><u>n<\/u><u>n<\/u><\/td><td>-<\/td><td>-<em>4px<\/em><\/td><td>-<em>4px<\/em><\/td>/);
-        assert.match(final[3]!, /<b>W:quiet:compact<\/b>/);
+        assert.match(final[2]!, /<tfoot><tr><td><u>n<\/u><u>n<\/u><\/td><td>-<\/td><td>-<em>4px<\/em><\/td><td>-<em>4px<\/em><\/td>/);
+        assert.match(final[2]!, /<b>W:quiet:compact<\/b>/);
         // Entries hold the props as each column resolves them: a rejected value takes the default.
         assert.match(final[0]!, /columns: Name:1,-:2,P:1,N:1$/);
         // Without a public root URL the generated definitions have no file, so their warnings start at the code.

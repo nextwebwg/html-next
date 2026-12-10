@@ -61,6 +61,23 @@ describe("checkHtmlNext", () => {
     ]);
   });
 
+  it.each(["application", "library"] as const)("rejects authored stray text between accepted children in Vue %s mode", async (mode) => {
+    const root = await fixture();
+    const source = `${acceptedChildSource}
+<template component="x-app"><main>
+  <x-list $if="false"><x-column field="name"></x-column>stray<x-preset label="preset"></x-preset></x-list>
+</main></template>`;
+    await writeFile(join(root, "app.html"), source);
+    const options = { target: "vue", root, entries: ["app.html"], mode } as const;
+    const diagnostics = await checkHtmlNext(options);
+    assert.deepEqual(diagnostics.map(({ code, message, line }) => [code, message, line]), [
+      ["HT035", "`x-list`'s default slot accepts `x-column`; this text is left out.", 14],
+    ]);
+    const before = await readdir(root);
+    await assert.rejects(convertComponents({ ...options, outDirectory: join(root, "out") }), /HT035.*this text is left out/);
+    assert.deepEqual(await readdir(root), before);
+  });
+
   it("keeps a named template carrier intact when checking accepted content", async () => {
     const root = await fixture();
     const source = acceptedChildSource.replace('<slot name="footer"></slot>', '<slot name="footer" accepts="x-column"></slot>');
