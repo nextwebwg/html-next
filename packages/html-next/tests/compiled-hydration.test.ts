@@ -5,11 +5,12 @@ import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, it, vi } from "vitest";
 
 import { renderComponents } from "../src/server.js";
-import { parseComponent } from "../src/source-parser.js";
+import { parseComponent, parseComponentResource } from "../src/source-parser.js";
+import { acceptedChildSource, childAuthor } from "./fixtures/accepted-child-lineage.js";
 import { cases, compiledFixtures, definitions } from "./hydration-fixtures.js";
 
 interface Bundle {
-  readonly factories: Readonly<Record<string, (options: object, html: undefined, root: Element) => Element>>;
+  readonly factories: Readonly<Record<string, (options: object, html: undefined, root?: Element) => Element>>;
   getComponentHost(element: Element, tag?: string): { state: Record<string, unknown>; refs: Record<string, unknown> } | undefined;
   inspectInstance(element: Element): unknown;
   registerComponentDefinitions(definitions: readonly unknown[]): void;
@@ -55,6 +56,39 @@ afterEach(() => {
 });
 
 describe("compiled hydration of Node output", () => {
+  it("resolves preset child props and projects the delegate's slots in fresh and hydrated output", async () => {
+    const borrower = '<li $each="column of $columns" $key="$column">{$column.field}<slot of="$column" name="detail"></slot></li>';
+    const source = acceptedChildSource.replace('<li $each="column of $columns" $key="$column">{$column.field}</li>', borrower);
+    const caller = childAuthor().replace("<main>", `<defs><state name="label" type="string" value="resolved"></state>
+      <handler name="change"><set name="label" expr:value="'changed'"></set></handler></defs>
+      <main><button type="button" on:click="change">Change</button>`).replace('label="resolved"', 'from:label="$label"');
+    const components = parseComponentResource(`${source}\n${caller}`, "accepted-child-lineage.html").definitions;
+    const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "@nextwebwg/html-next/runtime";', components);
+    const rendered = await renderComponents("<x-page></x-page>", { definitions: components });
+    for (const hydrate of [false, true]) {
+      const { document, runtime } = await page(hydrate ? rendered.html : "<x-page></x-page>", bundle);
+      const compiled = document.querySelector("#compiled")!;
+      const live = document.querySelector("#live")!;
+      const root = runtime.factories["x-page"]!({}, undefined, hydrate ? compiled.firstElementChild! : undefined);
+      if (!hydrate) compiled.replaceChildren(root);
+      runtime.registerComponentDefinitions(components);
+      runtime.lowerDocument();
+      await flush();
+      for (const container of [compiled, live]) {
+        const read = (selector: string) => Array.from(container.querySelectorAll(selector), node => node.textContent);
+        const context = `${container.id}, ${hydrate ? "hydrated" : "fresh"}`;
+        assert.deepEqual(read("li"), ["direct", "resolvedPreset detail", "conditional"], context);
+        assert.deepEqual(read("strong"), ["direct", "resolved", "conditional"], context);
+        assert.equal(container.querySelector("em")!.closest("li")?.textContent, "resolvedPreset detail", context);
+        container.querySelector("button")!.click();
+        await flush();
+        if (container === live) assert.equal(runtime.getComponentHost(container.firstElementChild!)?.state.label, "changed", context);
+        assert.deepEqual(read("li"), ["direct", "changedPreset detail", "conditional"], context);
+        assert.deepEqual(read("strong"), ["direct", "changed", "conditional"], context);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
   for (const [props, label] of [[{}, "Server"], [{ label: "Client" }, "Client"], [{ label: null }, "Visits"], [{ label: undefined }, "Visits"]] as const) {
     it(`retains server state while hydrating current caller props ${JSON.stringify(props)} as ${label}`, async () => {
       const rendered = await renderComponents('<ssr-counter id="subject" label="Server"></ssr-counter>', {

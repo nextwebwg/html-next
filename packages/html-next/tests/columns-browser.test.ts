@@ -499,7 +499,7 @@ describe.skipIf(!enabled)("columns as markup (live runtime)", () => {
       }
     });
 
-    it(`${engine} warns for children a slot does not accept and for unknown or prop-less placements`, async () => {
+    it(`${engine} lists presets and warns for rejected children and invalid placements`, async () => {
       const browser = await browserType.launch({ headless: true });
       try {
         const page = await browser.newPage();
@@ -511,11 +511,11 @@ describe.skipIf(!enabled)("columns as markup (live runtime)", () => {
         await page.addScriptTag({ path: bundlePath });
         const text = await page.evaluate(`(() => { window.HtmlRuntime.lowerDocument(); return document.querySelector("tbody").textContent.replace(/\\s+/g, ""); })()`);
         // The prop-less span is not placed, so that column shows its fallback for an absent field.
-        assert.equal(text, "A");
+        assert.equal(text, "AA");
         const joined = warnings.join("\n");
         assert.match(joined, /`x-datatable`'s default slot accepts `x-column`; this `<x-colum>` is left out\./);
         assert.match(joined, /`x-datatable`'s default slot accepts `x-column`; this text is left out\./);
-        assert.match(joined, /`<x-column-preset>` is a preset of `x-column`.*not supported yet/);
+        assert.doesNotMatch(joined, /x-column-preset/);
         assert.match(joined, /`cell` has props, so its content is a `<template slot="cell">`\./);
       } finally {
         await browser.close();

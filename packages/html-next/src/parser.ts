@@ -147,12 +147,16 @@ const HTML_WHITESPACE_RE = /^[\t\n\f\r ]*$/;
  * it renders between inline content, and CSS `white-space` decides how it collapses. Text that only
  * a comment separates is one DOM text node once rendered, so it reads as one run.
  */
-function contentNodes(element: Element): Array<Element | string> {
+function contentNodes(element: Element, textLocations?: Map<number, DiagnosticLocation>): Array<Element | string> {
   const result: Array<Element | string> = [];
   for (const node of sourceChildren(element)) {
     if (isText(node)) {
       if (typeof result.at(-1) === "string") result[result.length - 1] += sourceText(node);
-      else result.push(sourceText(node));
+      else {
+        const location = textLocations === undefined ? undefined : sourceLocation(node);
+        if (location !== undefined) textLocations?.set(result.length, location);
+        result.push(sourceText(node));
+      }
     } else if (isElement(node)) result.push(node);
   }
   return result;
@@ -1936,13 +1940,17 @@ function parseElementAtSource(
     ? { defaults: slotState.defaults, names: [...slotState.names], refs: [...slotState.refs] }
     : undefined;
   const merged = { defaults: slotState.defaults, names: new Set<string>(), refs: new Set<string>() };
-  const content = contentNodes(element);
+  const textLocations = "sourceCodeLocation" in element ? new Map<number, DiagnosticLocation>() : undefined;
+  const content = contentNodes(element, textLocations);
   failFosteredSlot(content, source);
   for (let index = 0; index < content.length; index += 1) {
     const child = content[index]!;
     if (typeof child === "string") {
       // A `$match`'s children are its arms; whitespace between them is layout, not content.
-      if ((flow?.kind !== "match" && !discardsWhitespace) || !HTML_WHITESPACE_RE.test(child)) children.push(...parseText(child, childScope, source));
+      if ((flow?.kind !== "match" && !discardsWhitespace) || !HTML_WHITESPACE_RE.test(child)) {
+        const location = textLocations?.get(index);
+        for (const text of parseText(child, childScope, source)) children.push(withDiagnosticLocation(location, () => text));
+      }
       continue;
     }
     const awaited = parseAwaitGroup(content, index, contract, childScope, source, slotState, platform, flow?.kind === "match");

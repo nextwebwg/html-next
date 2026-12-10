@@ -32,7 +32,7 @@ const receivingSlots = `<template component="x-receiving-item"><defs><prop name=
 <p $if="$first"><slot>FirstFallback</slot></p><div $if="$second"><slot>SecondFallback</slot></div><aside data-receiving-borrowed><b $each="item of $items"><slot of="$item" name="detail">BorrowedFallback</slot></b></aside><footer>Tail</footer></section></template>
 <template component="x-receiving-detail"><defs><context name="count" from="x-receiving-item"></context></defs><strong data-receiving-detail>{$count}</strong></template>
 <template component="x-receiving-page"><defs><state name="label" type="string" value="Before"></state><handler name="update"><set name="label" expr:value="'After'"></set></handler></defs>
-<aside><button data-receiving-update on:click="update">Update</button><x-receiving-list><x-receiving-item from:label="$label"><x-receiving-detail slot="detail"></x-receiving-detail></x-receiving-item><i data-rejected>Rejected</i>Rejected</x-receiving-list></aside></template>
+<aside><button data-receiving-update on:click="update">Update</button><x-receiving-list><x-receiving-item from:label="$label"><x-receiving-detail slot="detail"></x-receiving-detail></x-receiving-item></x-receiving-list></aside></template>
 <template component="x-receiving-outer"><defs><slot accepts="x-receiving-list" as="lists"></slot></defs><article><slot></slot></article></template>`;
 
 const textButton = `<template component="x-text-button"><defs><prop name="link" type="boolean" default="false">Use a link.</prop></defs>

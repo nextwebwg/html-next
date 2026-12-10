@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "vitest";
 import { build } from "vite";
 import { convertComponents } from "@nextwebwg/html-next-converter";
+import { acceptedChildSource, childAuthor } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 
 import { checkHtmlNext, componentsModule, htmlNext } from "../src/index.js";
 
@@ -21,6 +22,54 @@ async function fixture(): Promise<string> {
 }
 
 describe("checkHtmlNext", () => {
+  it.each(["native", "react", "svelte"] as const)("checks authored accepted children in a linked %s application", async (target) => {
+    const root = await fixture();
+    await writeFile(join(root, "children.html"), acceptedChildSource);
+    const link = '<link rel="component" href="./children.html">\n';
+    const options = { target, root, entries: ["app.html"], mode: "application" } as const;
+    const app = join(root, "app.html");
+    await writeFile(app, link + childAuthor());
+    assert.deepEqual(await checkHtmlNext(options), []);
+    await writeFile(app, link + childAuthor('<b>Rejected direct child</b>'));
+    const diagnostics = await checkHtmlNext(options);
+    assert.deepEqual(diagnostics.map(({ code, source, line, column }) => [code, source?.split("/").at(-1), line, column]), [["HT035", "app.html", 7, 3]]);
+    if (target !== "native") {
+      const before = await readdir(root);
+      await assert.rejects(convertComponents({ ...options, target, outDirectory: join(root, "out") }), /HT035.*this `<b>` is left out/);
+      assert.deepEqual(await readdir(root), before);
+    }
+  });
+
+  it("leaves validation of content received through a plain outlet to the runtime", async () => {
+    const root = await fixture();
+    const source = `${acceptedChildSource}
+<template component="x-relay"><main><x-list><slot></slot></x-list></main></template>
+<template component="x-page"><main><x-relay><b>Supplied projection</b></x-relay></main></template>`;
+    await writeFile(join(root, "app.html"), source);
+    assert.deepEqual(await checkHtmlNext({ root, entries: ["app.html"] }), []);
+  });
+
+  it("diagnoses text and an invalid child inside a transparent region in source order", async () => {
+    const root = await fixture();
+    await writeFile(join(root, "app.html"), `${acceptedChildSource}\n${childAuthor('<template $if="true"><i></i></template>stray')}`);
+    const diagnostics = await checkHtmlNext({ root, entries: ["app.html"] });
+    assert.deepEqual(diagnostics.map(({ code, message, line, column }) => [code, message, line, column]), [
+      ["HT035", "`x-list`'s default slot accepts `x-column`; this `<i>` is left out.", 18, 24],
+      ["HT035", "`x-list`'s default slot accepts `x-column`; this text is left out.", 18, 42],
+    ]);
+  });
+
+  it("keeps a named template carrier intact when checking accepted content", async () => {
+    const root = await fixture();
+    const source = acceptedChildSource.replace('<slot name="footer"></slot>', '<slot name="footer" accepts="x-column"></slot>');
+    const caller = childAuthor().replace('<div slot="footer">Footer</div>', '<template slot="footer" $if="true"><x-column></x-column></template>');
+    await writeFile(join(root, "app.html"), `${source}\n${caller}`);
+    const diagnostics = await checkHtmlNext({ root, entries: ["app.html"] });
+    assert.deepEqual(diagnostics.map(({ code, message }) => [code, message]), [
+      ["HT035", "`x-list`'s `footer` slot accepts `x-column`; this `<template>` is left out."],
+    ]);
+  });
+
   it.each(["native", "vue", "react", "preact", "svelte"] as const)("collects independent declaration and expression failures for %s", async (target) => {
     const root = await fixture();
     await writeFile(join(root, "app.html"), `<template component="x-app">

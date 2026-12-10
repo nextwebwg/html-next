@@ -96,7 +96,7 @@ import type {
   TemplateNode,
   TextNode,
 } from "./template.js";
-import { orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, templateForwardsAttributes } from "./template.js";
+import { componentLineage, orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, templateForwardsAttributes } from "./template.js";
 import { ITERATION_INDEX, type WritablePath } from "./expression.js";
 import type { ComponentContract, PropValue } from "./types.js";
 import { validateComponentProps, type Validity } from "./validate.js";
@@ -1409,6 +1409,7 @@ function ownedContext(context: RuntimeRenderContext, owned: RenderOwned): Runtim
 }
 
 interface RuntimeRenderContext {
+  readonly callerProps?: DocumentRenderingOptions["props"];
   readonly definition: ComponentDefinition;
   readonly asScope?: ReactiveScope;
   readonly claimedSlot?: SlotNode;
@@ -3077,6 +3078,8 @@ interface ChildEntry {
   readonly definition: ComponentDefinition;
   /** The child's invocation, then the root it lowers to; or its server-rendered root. */
   element: Element;
+  /** Roots prepared for this entry that normal lowering can reuse when the preset is placed. */
+  presets?: readonly PreparedInvocation[];
   projected?: readonly Node[];
   rootSelected?: boolean;
   pending?: Set<() => void>;
@@ -3085,7 +3088,13 @@ interface ChildEntry {
 const childEntries = new WeakMap<object, ChildEntry>();
 const entriesByElement = new WeakMap<Element, ChildEntry>();
 /** A child's invocation read when its entry was made, so its own preparation shares that prop scope. */
-const earlyInvocations = new WeakMap<Element, ReturnType<typeof readInvocation>>();
+const earlyInvocations = new WeakMap<Element, {
+  tag: string;
+  props: Readonly<Record<string, unknown>> | undefined;
+  read: ReturnType<typeof readInvocation>;
+}>();
+/** The prepared roots that resolve a preset's accepted delegate before its receiver renders. */
+const preparedPresets = new WeakMap<Element, PreparedInvocation>();
 /** The child whose slot a `<slot of>` outlet placed each node from, its logical parent for context. */
 const placedOwners = new WeakMap<Node, ChildEntry>();
 /** Set once any `<slot of>` outlet placed content, so lowering without one never looks. */
@@ -3097,31 +3106,52 @@ const serverCarried = new WeakMap<Element, readonly Node[]>();
 function childLineage(element: Element, registry: DocumentRegistry): string[] {
   const identity = componentIdentity(element);
   if (identity !== "") return identity.split(/\s+/);
-  const lineage = [element.localName];
-  for (let root = registry.definitions.get(element.localName)?.definition.root;
-    root?.kind === "component" && !lineage.includes(root.tag); root = registry.definitions.get(root.tag)?.definition.root) lineage.push(root.tag);
-  return lineage;
+  return componentLineage(element.localName, (tag) => registry.definitions.get(tag)?.definition);
 }
 
 /** The entry of an accepted child, made once: its prop scope is the one its own instance gets. */
-function childEntry(element: Element, tag: string, definition: ComponentDefinition, parent: RuntimeInstance): ChildEntry {
+function childEntry(element: Element, tag: string, definition: ComponentDefinition, parent: RuntimeInstance, callerProps: DocumentRenderingOptions["props"]): ChildEntry {
   const known = entriesByElement.get(element);
   if (known !== undefined) return known;
   const owner = runtimeInstance(element);
   const instance = owner?.definition.contract.tag === tag ? owner : owner?.delegates.find((delegate) => delegate.definition.contract.tag === tag);
+  const original = element;
+  const presets: PreparedInvocation[] = [];
   let scope = instance?.scope;
   if (scope === undefined) {
-    // A server root has no invocation left: its props come from its hydration record.
-    const read = untracked(() => readInvocation(element, definition, element.localName !== tag, parent));
-    earlyInvocations.set(element, read);
+    const hydration = componentIdentity(element) !== "";
+    // Prepare the actual delegated invocations, with their bound props and projected children.
+    // Lowering reuses these roots if rendered. Preparing them does not connect the instances.
+    if (!hydration && element.localName !== tag) {
+      const registry = registryFor(element.ownerDocument);
+      while (element.localName !== tag) {
+        const preset = registry.definitions.get(element.localName)!.definition;
+        const prepared = prepareRuntimeInvocation(element, preset, false, undefined, undefined, false, parent,
+          callerProps?.get(element), undefined, callerProps);
+        preparedPresets.set(element, prepared);
+        presets.push(prepared);
+        element = prepared.nativeRoot;
+        parent = prepared.instance;
+      }
+    }
+    // A server root has no invocation left: its props come from its own hydration record.
+    const props = callerProps?.get(element);
+    const read = readInvocation(element, definition, hydration, parent, props);
+    earlyInvocations.set(element, { tag, props, read });
     scope = read.scope;
   }
   const props: PropertyDescriptorMap = {};
   for (const name of Object.keys(definition.contract.props)) props[name] = { get: () => scope.read(name), enumerable: true };
   const entry: ChildEntry = { value: Object.freeze(Object.create(null, props) as object), tag, definition, element };
   childEntries.set(entry.value, entry);
+  entriesByElement.set(original, entry);
   entriesByElement.set(element, entry);
-  if (element.localName === tag) whenLowered(element, (root) => { entry.element = root; entriesByElement.set(root, entry); });
+  if (presets.length > 0) entry.presets = presets;
+  if (element.localName === tag) whenLowered(element, (root) => {
+    entry.element = root;
+    delete entry.presets;
+    entriesByElement.set(root, entry);
+  });
   return entry;
 }
 
@@ -3171,16 +3201,14 @@ function installAcceptedChildren(instance: RuntimeInstance, context: RuntimeRend
       const element = node as Element;
       const lineage = childLineage(element, registry);
       const tag = lineage[0]!;
-      const definition = registry.definitions.get(tag)?.definition;
       const delegated = lineage.find((candidate) => accepts.includes(candidate));
       if (delegated !== undefined && as === undefined) continue;
-      if (accepts.includes(tag) && definition !== undefined) {
-        next!.push(childEntry(element, tag, definition, instance).value);
+      const definition = delegated === undefined ? undefined : registry.definitions.get(delegated)?.definition;
+      if (delegated !== undefined && definition !== undefined) {
+        next!.push(childEntry(element, delegated, definition, instance, context.callerProps).value);
         continue;
       }
-      leftOut(tag, delegated === undefined || delegated === tag
-        ? `${named} accepts ${listed(accepts)}; this \`<${tag}>\` is left out.`
-        : `\`<${tag}>\` is a preset of \`${delegated}\`, which ${named} accepts; a preset among accepted children is not supported yet, so it is left out.`);
+      leftOut(tag, `${named} accepts ${listed(accepts)}; this \`<${tag}>\` is left out.`);
       if (delegated === undefined) discard(node);
     }
     for (const [region, stop] of stops) if (!observed.has(region)) { stop(); stops.delete(region); }
@@ -3189,11 +3217,19 @@ function installAcceptedChildren(instance: RuntimeInstance, context: RuntimeRend
     if (next.length === previous.length && next.every((value, index) => value === previous[index])) return;
     for (const value of previous) {
       if (next.includes(value)) continue;
-      // A child dropped before it lowered never prepares, so nothing else stops what its scope started.
-      const element = childEntries.get(value)!.element;
+      // A child dropped before it lowered has no connected instance to release this early work.
+      const entry = childEntries.get(value)!;
+      const { element } = entry;
       const early = earlyInvocations.get(element);
       earlyInvocations.delete(element);
-      for (const effect of early?.effects ?? []) effect.stop();
+      for (const effect of early?.read.effects ?? []) effect.stop();
+      for (const preset of entry.presets ?? []) {
+        if (!preparedPresets.delete(preset.invocation)) continue;
+        preset.instance.owned.stop();
+        for (const effect of preset.instance.effects) effect.stop();
+        entriesByElement.delete(preset.invocation);
+      }
+      if (early !== undefined) entriesByElement.delete(element);
     }
     current = Object.freeze(next);
     instance.scope.set(as!, current as unknown as Value);
@@ -3877,7 +3913,13 @@ function prepareRuntimeInvocation(
   parent?: RuntimeInstance,
   frameworkProps?: Readonly<Record<string, unknown>>,
   frameworkAttributes?: Readonly<Record<string, unknown>>,
+  callerProps?: DocumentRenderingOptions["props"],
 ): PreparedInvocation {
+  const prepared = preparedPresets.get(invocation);
+  if (prepared !== undefined) {
+    preparedPresets.delete(invocation);
+    return prepared;
+  }
   const focusedControl = hydration && invocation.contains(invocation.ownerDocument.activeElement)
     ? invocation.ownerDocument.activeElement
     : null;
@@ -3885,7 +3927,8 @@ function prepareRuntimeInvocation(
     ? [focusedControl.selectionStart, focusedControl.selectionEnd] as const
     : undefined;
   // An accepted child its list already read keeps that prop scope, so its entry and instance agree.
-  const early = frameworkProps === undefined ? earlyInvocations.get(invocation) : undefined;
+  const cached = earlyInvocations.get(invocation);
+  const early = cached?.tag === definition.contract.tag && cached.props === frameworkProps ? cached.read : undefined;
   if (early !== undefined) earlyInvocations.delete(invocation);
   const { scope, effects, explicit, propInputs, inputRevisions } = early ?? readInvocation(invocation, definition, hydration, parent, frameworkProps);
   const attributeInputs = attributeInputsFor(invocation, definition.contract.tag);
@@ -4006,6 +4049,7 @@ function prepareRuntimeInvocation(
   }
   const context: RuntimeRenderContext = {
     definition,
+    callerProps,
     ...((lists?.length ?? 0) === 0 ? {} : { asScope: scope }),
     ...(acceptedEntry === undefined ? {} : { sharedProjection: true as const }),
     ...(acceptedEntry !== undefined ? { plainProjection: acceptedEntry } : repeatedSlotNames(definition).size > 0 ? { plainProjection: {} } : {}),
@@ -4489,7 +4533,8 @@ function lowerRenderedComponents(
       ) continue;
       const values = props?.get(element);
       if (values !== undefined) checkProps(Object.keys(definition.contract.props), values, definition.contract.tag);
-      const invocation = prepareRuntimeInvocation(element, definition, false, undefined, undefined, false, invocationParent(element, pendingOwners), values);
+      const invocation = prepareRuntimeInvocation(element, definition, false, undefined, undefined, false,
+        invocationParent(element, pendingOwners), values, undefined, props);
       followApplicationAttributes(invocation.instance, rootAttributes?.get(element));
       prepared.push(invocation);
       pendingOwners.set(element, invocation.instance);
@@ -4626,7 +4671,8 @@ function lowerScopes(
     if (hydration) restoreSerializedFormDefaults(element);
     const values = props?.get(element);
     if (values !== undefined) checkProps(Object.keys(definition.contract.props), values, definition.contract.tag);
-    const invocation = prepareRuntimeInvocation(element, definition, hydration, undefined, undefined, false, invocationParent(element, pendingOwners), values);
+    const invocation = prepareRuntimeInvocation(element, definition, hydration, undefined, undefined, false,
+      invocationParent(element, pendingOwners), values, undefined, props);
     followApplicationAttributes(invocation.instance, rootAttributes?.get(element));
     prepared.push(invocation);
     pendingOwners.set(element, invocation.instance);

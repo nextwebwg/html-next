@@ -52,6 +52,7 @@ async function componentGraph(entries: readonly string[]): Promise<NodeComponent
   const baseURL = pathToFileURL(`${process.cwd()}${sep}`).href;
   return loadNodeComponents(entries.map((entry) => pathToFileURL(resolve(entry)).href), {
     baseURL,
+    validateAcceptedChildren: true,
     inspectModule: async (url) => {
       const source = await readFile(fileURLToPath(url), "utf8");
       return {

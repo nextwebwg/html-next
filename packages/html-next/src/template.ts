@@ -69,6 +69,15 @@ export type ComponentRoot =
       readonly tag: string;
     };
 
+/** An invocation's declared component tags, from the authored tag through its delegated root. */
+export function componentLineage(tag: string, lookup: (tag: string) => ComponentDefinition | undefined): string[] {
+  const lineage = [tag];
+  for (let root = lookup(tag)?.root; root?.kind === "component" && !lineage.includes(root.tag); root = lookup(root.tag)?.root) {
+    lineage.push(root.tag);
+  }
+  return lineage;
+}
+
 export type ComponentDeclaration =
   | ReactiveDeclaration
   | ContextDeclaration

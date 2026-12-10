@@ -21,7 +21,7 @@ import { applyBoundControlValue, controlValue, holdControl } from "./controls.js
 import { initialAt } from "./state-initial.js";
 import { markProjectedRoot, stateAttributeValue } from "./component-styles.js";
 import {
-  ProjectionClaims, awaitContent, borrowedContent, borrowedRanges, currentProjection, releaseContent, projectionRejected, rejectProjection, renderedCallerProps, renderedFormMark, serverMark, serverRanges, slotRegions, slotRegionsEmpty, switchFallback, withRegionContent, writeMark,
+  ProjectionClaims, awaitContent, borrowedContent, borrowedRanges, borrowedSlots, currentProjection, releaseContent, projectionRejected, rejectProjection, renderedCallerProps, renderedFormMark, serverMark, serverRanges, slotRegions, slotRegionsEmpty, switchFallback, withRegionContent, writeMark,
 } from "./rendered-form.js";
 import type { RenderedInstanceRecord } from "./rendered-form.js";
 import { sameInputStatus, READY_INPUT, UNRESOLVED_INPUT, type ComponentInputs, type InputStatus } from "./inputs.js";
@@ -1582,8 +1582,9 @@ function installPlainSlots(): void {
       let latest = dirty;
       let lifetime: ReturnType<typeof createEffect> | undefined;
       const server = adopt ? serverMark(start) : undefined;
-      // An adopted fallback leaves plain content at the server's other outlet until it releases it.
-      let borrowed = server?.attributes.has("fallback") === true && assigned.some(node => borrowedRanges.get(instance.e)?.includes(node));
+      // An empty or fallback outlet leaves plain content at the server's other outlet until release.
+      let borrowed = (server?.target === "marker" || server?.attributes.has("fallback") === true) &&
+        assigned.some(node => borrowedRanges.get(instance.e)?.includes(node));
       const draw = (): void => {
         cancel?.(); cancel = undefined;
         for (const stop of stops) stop();
@@ -2060,14 +2061,13 @@ export function childList(
       if (node.nodeType !== 1) continue;
       const child = (node as RuntimeElement)[lifecycleKey]?.h as GeneratedInstance | undefined;
       const tag = child?.S.g ?? (node as Element).localName;
-      if (child !== undefined && accepts.includes(tag)) {
-        next.push(entryOf(child));
+      const accepted = child !== undefined && accepts.includes(tag) ? child : child?.D?.find((inner) => accepts.includes(inner.S.g));
+      if (accepted !== undefined) {
+        next.push(entryOf(accepted));
         continue;
       }
-      const delegated = child?.D?.find((inner) => accepts.includes(inner.S.g))?.S.g;
-      leftOut(tag, delegated === undefined ? `${named} accepts ${listed}; this \`<${(node as Element).localName}>\` is left out.`
-        : `\`<${tag}>\` is a preset of \`${delegated}\`, which ${named} accepts; a preset among accepted children is not supported yet, so it is left out.`);
-      if (delegated === undefined) rejectProjection(node);
+      leftOut(tag, `${named} accepts ${listed}; this \`<${(node as Element).localName}>\` is left out.`);
+      rejectProjection(node);
     }
     return next;
   };
@@ -2115,7 +2115,12 @@ export function childList(
   };
 }
 
-export { borrowedSlots } from "./rendered-form.js";
+export { borrowedSlots };
+
+/** A preset's delegated invocation adopts borrowed slots only when the receiver lists that tag. */
+export function borrowedAcceptedSlots(root: Element, tag: string) {
+  return pendingPlainTag === tag ? borrowedSlots(root) : [];
+}
 
 /** The child whose slot a `<slot of>` outlet placed each node from: its logical parent for context. */
 const placedOwners = new WeakMap<Node, GeneratedInstance>();

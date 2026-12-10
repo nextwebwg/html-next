@@ -34,7 +34,7 @@ import { attributeNamespace } from "../dom-attributes.js";
 
 import { isUrlAttribute } from "../sanitize.js";
 import { keyedEquality } from "../selection.js";
-import { repeatedSlotNames, orderedAttributeWrites, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, type ComponentDefinition, type DataDeclaration, type ElementNode, type ScriptDeclaration, type ElementTransition, type Flow, type TemplateNode } from "../template.js";
+import { componentLineage, repeatedSlotNames, orderedAttributeWrites, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, type ComponentDefinition, type DataDeclaration, type ElementNode, type ScriptDeclaration, type ElementTransition, type Flow, type TemplateNode } from "../template.js";
 import { fail } from "../diagnostics.js";
 import { parseTransitionValue, transitionClass, transitionCss, TRANSITIONS_EXTENSION } from "../transition-syntax.js";
 import { parseDuration } from "../duration.js";
@@ -267,10 +267,10 @@ interface Invocation {
   /** `$value` or `$html` on the invocation: its first value is the content projected into the component. */
   readonly content?: { readonly kind: "value" | "html"; readonly expression: Lowered } | undefined;
   /**
-   * A component at the top of the content projected into a slot with `accepts`: it is created at
-   * once, as the receiving component's list reads it (or warns that it is left out) before rendering.
+   * A component at the top of the content projected into a slot with `accepts` is created at once.
+   * If it delegates, the matching tag owns the receiver's list entry and borrowed slots.
    */
-  readonly accepted?: boolean;
+  readonly accepted?: string;
 }
 
 /** Whether a block, or a region below it, listens: removing it must stop those listeners. */
@@ -1354,9 +1354,11 @@ class Planner {
         false, { ...scope, level: scope.level + 1 }, false, svg, false, this.projecting);
       this.projecting = outer;
     }
+    const accepts = (block.projection === true ? path.length === 1 : block.listing === true && path.length <= 1) ? this.accepts(node) : [];
     block.invocations.push({
       site, ordered: forwards, names: Object.keys(contract.props).flatMap(name => [[name, name], [kebabCase(name), name]] as const), factory: `create${contract.name}`, html, attributes, props, projection, root: path.length === 0 && block.parent === undefined, controls, content,
-      ...(block.projection === true ? path.length === 1 : block.listing === true && path.length <= 1) && this.accepts(node).length > 0 ? { accepted: true } : {},
+      ...(accepts.length === 0 ? {} : { accepted: componentLineage(node.name, (tag) => this.invocations.get(tag)?.definition)
+        .find((tag) => accepts.includes(tag)) ?? node.name }),
       events: (node.events ?? []).map((event) => ({ site, name: event.name, handler: this.handler(event.handler).name, modifiers: event.modifiers })),
       ref: node.ref === undefined ? undefined : { name: node.ref, iterated: iteratedRefNames(this.definition).has(node.ref) },
     });
@@ -2020,7 +2022,9 @@ export function emitBlocks(
    * Creates the block's invocations when it first renders, as live lowering puts each component's
    * root in its invocation's place, then applies their bound props whenever those re-run.
    */
-  const acceptedBy = [...invocations?.values() ?? []].some(({ definition: parent }) => Object.values(parent.contract.slots ?? {}).some(slot => slot.as !== undefined && slot.accepts?.includes(contract.tag)));
+  const canBeListed = (tag: string): boolean => [...invocations?.values() ?? []].some(({ definition: parent }) =>
+    Object.values(parent.contract.slots ?? {}).some(slot => slot.as !== undefined && slot.accepts?.includes(tag)));
+  const acceptedBy = canBeListed(contract.tag);
   const repeated = repeatedSlotNames(definition);
   const sharedPlain = acceptedBy || repeated.size > 0;
   const projectionHelper = acceptedBy ? "projectAccepted" : "project";
@@ -2070,10 +2074,10 @@ export function emitBlocks(
       }),
     ];
     // In projected content a component waits until a slot places it, as live lowering does.
-    const waits = inProjection(block) && invocation.accepted !== true;
-    const call = invocation.accepted === true ? "invokeAccepted" : "invoke";
-    const adoptCall = invocation.accepted === true ? "adoptAcceptedInvoke" : "adoptInvoke";
-    const acceptedTag = invocation.accepted !== true ? "" : `, ${JSON.stringify([...invocations!.values()].find(entry => `create${entry.definition.contract.name}` === invocation.factory)!.definition.contract.tag)}`;
+    const waits = inProjection(block) && invocation.accepted === undefined;
+    const call = invocation.accepted !== undefined ? "invokeAccepted" : "invoke";
+    const adoptCall = invocation.accepted !== undefined ? "adoptAcceptedInvoke" : "adoptInvoke";
+    const acceptedTag = invocation.accepted === undefined ? "" : `, ${JSON.stringify(invocation.accepted)}`;
     return [
       waits ? `  if (r.h${index} === undefined) { if (placed(${site}, () => p${block.id}(r, -1, new Map()))) {` : `  if (r.h${index} === undefined) {`,
       ...hydrate ? [`    const ay = ${site}.nodeType === 1 && ${site}.matches(':is([component]:not(template), [data-component]:not([component]))');`] : [],
@@ -2522,7 +2526,9 @@ export function emitBlocks(
       : [`${position(block.sites[region.site]![0]!)}: ${JSON.stringify(region.projected)}`]);
     const slotted = regions.length === 0 ? "" : `${invoked === "" ? ", []" : ""}, { ${regions.join(", ")} }`;
     // An accepted child's plain content its parent's `<slot of>` outlet rendered is found in that outlet's range.
-    const borrowed = into.accepted !== true ? "" : `${invoked === "" && slotted === "" ? ", []" : ""}${slotted === "" ? ", {}" : ""}, borrowedSlots`;
+    const borrow = into.accepted === tag ? "borrowedSlots" : into.root && canBeListed(tag)
+      ? `(root) => borrowedAcceptedSlots(root, ${JSON.stringify(tag)})` : undefined;
+    const borrowed = borrow === undefined ? "" : `${invoked === "" && slotted === "" ? ", []" : ""}${slotted === "" ? ", {}" : ""}, ${borrow}`;
     return [`    const z = h && adoptProjection(T${block.id}, h, ${JSON.stringify(tag)}${invoked}${slotted}${borrowed});`];
   };
   /** The block's node: the one it adopted, or its prototype's clone. Projected content leaves its nodes where the server put them. */
@@ -2930,7 +2936,7 @@ export function emitBlocks(
     "checkNull", "checkNumber", "checkObject", "checkRecord", "checkSelectedType", "checkSeparated", "checkString", "checkTrusted", "checkUnion",
     "checkUnknown", "boundFailures", "holdTransitions", "transitionChanged", "transitionName", "transitionRows", "transitionRowsChanged",
     "ADOPT", "adoptInvoke", "adoptLifecycle", "adoptProjection", "adoptRows", "adoptSlot", "adoptTree", "holdControls", "canWriteControl", "placeFallback", "recordInputs",
-    "regionEnd", "renderedInstanceRecord", "restoreInstance", "serverProjection", "slotRegion", "regionChanged", "warnOnce", "childList", "childOutlet", "listChanged", "borrowedSlots", "initializeSlot", "adoptPlainSlot", "invokeAccepted", "adoptAcceptedInvoke", "sharePlainSlots", "projectAccepted",
+    "regionEnd", "renderedInstanceRecord", "restoreInstance", "serverProjection", "slotRegion", "regionChanged", "warnOnce", "childList", "childOutlet", "listChanged", "borrowedSlots", "borrowedAcceptedSlots", "initializeSlot", "adoptPlainSlot", "invokeAccepted", "adoptAcceptedInvoke", "sharePlainSlots", "projectAccepted",
     "transitionStyles", "writeTransitionStyle", "forwardAttributes", "resetForwardedAttributes", "writeInvocationAttribute", "forwardInvocationAttributes", "initialInvocationInputs", "writeInvocationModifier", "resetForwardedInvocationAttributes"]
     .filter((name) => name === "attachGeneratedController" || new RegExp(`\\b${name}\\b`).test(`${source}\n${stateSpec}\n${propsSpec ?? ""}\n${registration}\n${slotPropChecks.join("\n")}\n${plan.referenceSchemas.join("\n")}\n${outletProps.join("\n")}`));
   // The controller of a component that declares requests receives `requestHost`'s host, and of one that names scripts `scriptHost`'s.

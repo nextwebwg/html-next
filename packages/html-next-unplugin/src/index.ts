@@ -349,6 +349,7 @@ async function compileGraph(options: HtmlNextNativePluginOptions, collectDiagnos
     return { url, source };
   };
   const graph = await loadNodeComponents(entryURLs, { baseURL: pathToFileURL(`${root}${sep}`).href, collectDiagnostics,
+    validateAcceptedChildren: true,
     readComponent: url => readSource(url, "component"),
     readStylesheet: url => readSource(url, "stylesheet"),
     isApplicationURL: (url) => !packageRoots.some((prefix) => url.startsWith(prefix)),
