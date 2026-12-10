@@ -23,6 +23,8 @@ import { conformanceScene } from "./helpers/conformance-scene.js";
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
 const nodeModulesPath = fileURLToPath(new URL("../node_modules", import.meta.url));
 const livePath = fileURLToPath(new URL("../../html-next/src/live.ts", import.meta.url));
+const appHost = "main[data-hn-parity-root]";
+const appMarkup = "<main data-hn-parity-root></main>";
 const baseStyle = "<base href=\"http://localhost/\"><style>html { color-scheme: light; } body { margin: 8px; font: 16px/1.4 Arial, sans-serif; }</style>";
 const successful = [
   ...cases.filter((testCase) => "probe" in testCase.expect),
@@ -121,7 +123,7 @@ describe.skipIf(!enabled)("public Angular converter shared conformance parity", 
         const app = join(outDirectory, "app.ts"); files.push(app);
         await writeFile(app, `import { Component } from "@angular/core";
 import { ${component.name} } from "./${manifest.output.entry.replace(/\.ts$/, "")}";
-@Component({ selector: "main", standalone: true, preserveWhitespaces: true, imports: [${component.name}], template: ${JSON.stringify(template)} }) export class App {}`);
+@Component({ selector: ${JSON.stringify(appHost)}, standalone: true, preserveWhitespaces: true, imports: [${component.name}], template: ${JSON.stringify(template)} }) export class App {}`);
         entries.push({ index, mode, outDirectory, css });
       }
     }
@@ -140,7 +142,7 @@ import { ${component.name} } from "./${manifest.output.entry.replace(/\.ts$/, ""
       await writeFile(browserEntry, `import "@angular/compiler";
 import { bootstrapApplication, provideClientHydration } from "@angular/platform-browser";
 import { App } from ${JSON.stringify(app)};
-bootstrapApplication(App, { providers: document.querySelector("main")?.hasAttribute("ngh") ? [provideClientHydration()] : [] }).then(() => { document.body.dataset.ready = "true"; });`);
+bootstrapApplication(App, { providers: document.querySelector(${JSON.stringify(appHost)})?.hasAttribute("ngh") ? [provideClientHydration()] : [] }).then(() => { document.body.dataset.ready = "true"; });`);
       await build({ entryPoints: [browserEntry], outfile: bundle, bundle: true, format: "iife", platform: "browser", target: ["es2022"], loader: { ".css": "empty" }, nodePaths: [nodeModulesPath] });
       const serverEntry = join(outDirectory, "server.ts");
       const serverBundle = join(directory, `server-${index}-${mode}.mjs`);
@@ -149,7 +151,7 @@ import { renderApplication, provideServerRendering } from "@angular/platform-ser
 import { bootstrapApplication, provideClientHydration } from "@angular/platform-browser";
 import { App } from ${JSON.stringify(app)};
 export const render = () => renderApplication(context => bootstrapApplication(App, { providers: [provideServerRendering(), provideClientHydration()] }, context),
-{ document: '<html><head><base href="http://localhost/"></head><body>${baseStyle}<style>${css}</style><main></main></body></html>', url: 'http://localhost/', allowedHosts: ['localhost'] });`);
+{ document: '<html><head><base href="http://localhost/"></head><body>${baseStyle}<style>${css}</style>${appMarkup}</body></html>', url: 'http://localhost/', allowedHosts: ['localhost'] });`);
       await build({ entryPoints: [serverEntry], outfile: serverBundle, bundle: true, format: "esm", platform: "node", packages: "external", loader: { ".css": "empty" } });
       const server = await import(pathToFileURL(serverBundle).href) as { render(): Promise<string> };
       artifacts.set(`${index}:${mode}`, { bundle, css, server: await server.render() });
@@ -178,7 +180,7 @@ export const render = () => renderApplication(context => bootstrapApplication(Ap
               await live.setContent(`${baseStyle}${definition}<main>${invocation}</main>`);
               await live.addScriptTag({ path: liveBundle });
               await live.evaluate(() => window.HtmlRuntime.lowerDocument());
-              await react.setContent(`${baseStyle}<style>${output.css}</style><main></main>`);
+              await react.setContent(`${baseStyle}<style>${output.css}</style>${appMarkup}`);
               await react.addScriptTag({ path: output.bundle });
               await hydrated.setContent(output.server);
               assert.ok("probe" in testCase.expect);
