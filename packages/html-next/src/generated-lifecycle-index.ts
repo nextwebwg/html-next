@@ -17,16 +17,14 @@ import {
   type RuntimeElement,
 } from "./generated-lifecycle.js";
 
-// ponytail: `synchronize` and the walk repeat the generated coordinator's; sharing them as top-level
-// helpers grows other generated output (7 B gzip on prop-button). A direct-extend graph that also
-// holds older direct output with a lifecycle bundles both (~180 B gzip) until M3 routes that output here.
+/** Bring a registered root's lifecycle into agreement with its current connection. */
 export function synchronizeIndexedLifecycle(element: Element): void {
   const record = (element as RuntimeElement)[lifecycleKey];
   if (record === undefined) return;
-  if (element.isConnected && record.disconnect === undefined) {
-    record.disconnect = record.connect(element);
-  } else if (!element.isConnected && record.disconnect !== undefined) {
-    record.disconnect();
+  if (element.isConnected) {
+    record.disconnect ??= record.connect(element);
+  } else {
+    record.disconnect?.();
     record.disconnect = undefined;
   }
 }
