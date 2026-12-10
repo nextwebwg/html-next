@@ -1159,6 +1159,9 @@ function readsMountedScope(node: TemplateNode, mounted: ReadonlySet<string>): bo
   const reads = (plan: CompiledExpression | undefined, names = mounted): boolean =>
     plan?.dependencies.some((path) => names.has(path.split(".")[0]!)) ?? false;
   if (node.kind === "text") return reads(node.expressionPlan) || (node.segments ?? []).some((segment) => reads(segment.expressionPlan));
+  if (node.kind === "element" && node.name !== "template" && node.flow?.kind === "match") {
+    return readsMountedScope(elementMatchRoot(node), mounted);
+  }
 
   const { flow } = node;
   let inner = mounted;

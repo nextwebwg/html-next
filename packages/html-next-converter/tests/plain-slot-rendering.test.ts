@@ -72,20 +72,36 @@ for (const target of ["react", "preact"] as const) for (const consumer of ["auth
   });
 }
 
-for (const target of ["react", "preact"] as const) it(`${target} leaves conditional state reads in the mounted preset`, async () => {
-  const { directory, entry, html } = await plainSlotRendering(target, (path) => `
-    import { XPage } from ${JSON.stringify(path)};
-    function App() { return <XPage />; }
-  `, { "preview.html": presetPreviewDefinitions(true) });
-  try {
-    const preset = await readFile(join(dirname(entry), "XPreset.tsx"), "utf8");
-    const mark = preset.slice(preset.indexOf("XPreset.htmlNextChild ="));
-    assert.match(mark, /"x-preset", "x-column"/);
-    assert.doesNotMatch(mark, /\bdelegate:/);
-    const all = elements(parseFragment(html));
-    assert.ok(all.some((node) => node.tagName === "strong" && text(node).includes("state-selected")));
-  } finally { await rm(directory, { recursive: true, force: true }); }
-});
+const mountedPresetSources = [
+  {
+    name: "conditional state in a delegated input",
+    source: presetPreviewDefinitions(true),
+    check: (all: Element[]) => all.some((node) => node.tagName === "strong" && text(node).includes("state-selected")),
+  },
+  {
+    name: "state on a projected match wrapper outside its alias scope",
+    source: presetPreviewDefinitions(false)
+      .replace('type="boolean" value="false"', 'type="boolean" value="true"')
+      .replace('<em slot="detail">Preset detail</em>', `<em slot="detail" $match="$label as local" from:title="$local ? 'on' : 'off'"><b $else>Preset detail</b></em>`),
+    check: (all: Element[]) => all.some((node) => node.tagName === "em" && node.attrs.some(({ name, value }) => name === "title" && value === "on")),
+  },
+];
+
+for (const target of ["react", "preact"] as const) {
+  it.each(mountedPresetSources)(`${target} leaves $name in the mounted preset`, async ({ source, check }) => {
+    const { directory, entry, html } = await plainSlotRendering(target, (path) => `
+      import { XPage } from ${JSON.stringify(path)};
+      function App() { return <XPage />; }
+    `, { "preview.html": source });
+    try {
+      const preset = await readFile(join(dirname(entry), "XPreset.tsx"), "utf8");
+      const mark = preset.slice(preset.indexOf("XPreset.htmlNextChild ="));
+      assert.match(mark, /"x-preset", "x-column"/);
+      assert.doesNotMatch(mark, /\bdelegate:/);
+      assert.ok(check(elements(parseFragment(html))));
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+}
 
 for (const target of ["react", "preact"] as const) it(`${target} server output shares plain nodes and repeats lazy templates`, async () => {
   const { directory, html } = await plainSlotRendering(target);
