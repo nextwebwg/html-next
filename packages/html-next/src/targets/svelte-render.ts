@@ -272,10 +272,10 @@ export function childList(build: () => readonly unknown[]) {
     return Object.freeze(next);
   });
   return Object.assign(() => list, {
-    own: (parts: readonly unknown[], contexts: Map<unknown, unknown>, reads?: ListedChild["reads"]): ListedChild | undefined => {
+    own: (parts: readonly unknown[], tag: string | undefined, contexts: Map<unknown, unknown>, reads?: ListedChild["reads"]): ListedChild | undefined => {
       void list;
       const known = children.get(childKey(parts));
-      if (known === undefined) return undefined;
+      if (known === undefined || tag !== undefined && known[1].tag !== tag) return undefined;
       known[1].contexts = contexts;
       known[1].reads = reads;
       return known[1];
@@ -361,7 +361,7 @@ export function acceptChildren(lists: Readonly<Record<string, readonly string[]>
 export function ownChild(given: () => unknown, contexts: Map<unknown, unknown>, reads?: ListedChild["reads"], own?: OwnChild): ((name: string) => Element[]) & { child(): ListedChild | undefined } {
   let child = untrack(() => {
     const value = given();
-    return Array.isArray(value) ? (value[0] as ReturnType<typeof childList>).own(value[1] as readonly unknown[], contexts, reads) : undefined;
+    return Array.isArray(value) ? (value[0] as ReturnType<typeof childList>).own(value[1] as readonly unknown[], own?.tag, contexts, reads) : undefined;
   });
   // A consumer that builds no list, such as one written in Svelte, has the child join its accepting parent's.
   if (child === undefined && own !== undefined) child = getContext<Accepting | undefined>(ACCEPTING)?.(own, contexts, reads);

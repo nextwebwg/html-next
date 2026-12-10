@@ -11,16 +11,16 @@ import { compileComponentStylesForSvelte, componentStateNames, VUE_ROOT_ATTRIBUT
 import { asciiLowerCase, kebabCase, componentName, propAttribute } from "../names.js";
 import { invocationValue } from "../prop-values.js";
 import { declarationTypeNode, normalizeType, parseTypedValue, parseTypeExpression, type TypeNode } from "../type-system.js";
-import { orderedAttributeWrites, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, repeatedSlotNames } from "../template.js";
+import { componentLineage, orderedAttributeWrites, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, repeatedSlotNames } from "../template.js";
 import { parseDuration } from "../duration.js";
 import { getDomInterface } from "../platform.js";
 import { templateForwardsAttributes } from "../template.js";
-import type { ComponentDefinition, ContextDeclaration, DataDeclaration, ElementNode, HandlerDeclaration, ReactiveDeclaration, SlotNode, SlotContract, TemplateNode } from "../template.js";
+import type { ComponentDefinition, ContextDeclaration, DataDeclaration, ElementNode, HandlerDeclaration, LiteralAttribute, ReactiveDeclaration, SlotNode, SlotContract, TemplateNode } from "../template.js";
 import type { PropContract } from "../types.js";
 import { propInputOrder, targetComponent } from "./backend.js";
 import { declaresHead, headEntriesSource, headScriptsSource } from "./head-target.js";
 import { frameworkRequestSource, REQUEST_CHECK, REQUEST_HELPERS, REQUEST_TYPES, requestListenerType, respondersSource, responderType } from "./requests-target.js";
-import { condenseWhitespace, escapeHtml, isEdgeSpace, literalAttribute, isScriptIdentifier, isVoidElement, isNativeBooleanAttribute, objectKey, quote, svgAttributeName, selectorGenerics, dependentPropTypeSource, SLOT_PROP_IMPORT, slotPropValueSource, slotPropDefaultSource, slotPropsType, typeSource, SSR_BOOLEAN_PROPERTIES, SSR_STRING_PROPERTIES } from "./shared.js";
+import { condenseWhitespace, escapeHtml, isEdgeSpace, literalAttribute, isScriptIdentifier, isVoidElement, isNativeBooleanAttribute, objectKey, propValueIsNullable, quote, svgAttributeName, selectorGenerics, dependentPropTypeSource, SLOT_PROP_IMPORT, slotPropValueSource, slotPropDefaultSource, slotPropsType, typeSource, SSR_BOOLEAN_PROPERTIES, SSR_STRING_PROPERTIES } from "./shared.js";
 import { inputScope, Lowering, category, mayProduceInvalidResult, present, provenSlotProp, type Scope, slotPropStatic, type Static, typeOf, typeScript } from "./vue-lowering.js";
 import { declaredReferenceGuard, handlerDestinationCheck, increment, provenWrite, refusing, writeCheck } from "./type-guards.js";
 import { CONTROL_CAPTURE_CONTEXT } from "./svelte-control.js";
@@ -199,6 +199,9 @@ interface RenderContext {
    * the list renders for it, which the child's own invocation leaves out.
    */
   readonly listedChildren: Map<readonly TemplateNode[], { readonly list: string; readonly place: number; readonly depth: number; readonly slots: ReadonlySet<string> }>;
+  readonly presetBridge: boolean;
+  readonly presetSlots: { readonly exportName: string; readonly local: string; readonly markup: string }[];
+  readonly presetImports: Map<string, Map<string, string>>;
   usesChildOutlets: boolean;
   readonly plainSlots: ReadonlySet<string>;
   /** A bound prop of an accepted child's entry is checked as the child checks it (`checkListedProp`). */
@@ -443,6 +446,79 @@ function plainSourceCondition(children: readonly TemplateNode[], carrier: Elemen
     ? conditions.map(condition => `(${condition!.source})`).join(" || ") : undefined;
 }
 
+const projectionSlot = (node: TemplateNode): string => node.kind === "element"
+  ? node.attributes.find((attribute): attribute is LiteralAttribute => attribute.kind === "literal" && attribute.name === "slot")?.value ?? "" : "";
+
+function staticPresetContent(node: TemplateNode): boolean {
+  if (node.kind === "text") return node.expressionPlan === undefined && node.segments === undefined;
+  return node.kind === "element" && !node.name.includes("-") && node.flow === undefined && node.ref === undefined
+    && (node.events?.length ?? 0) === 0 && node.attributes.every(attribute => attribute.kind === "literal") && node.children.every(staticPresetContent);
+}
+
+const presetSlotExport = (slot: string): string => `htmlNextPresetSlot_${slot}`;
+
+/** Named fragments that can be invoked before the preset has a Svelte component instance. */
+function presetSlotNames(preset: ComponentDefinition): Set<string> | undefined {
+  const named = preset.template.children.filter(node => projectionSlot(node) !== "");
+  if (!named.every(staticPresetContent)) return undefined;
+  return new Set(named.map(projectionSlot));
+}
+
+function entryPropValue(
+  name: string, contract: PropContract, node: ElementNode, scope: Scope, lowering: Lowering, context: RenderContext,
+): string {
+  const given = node.attributes.filter(attribute => asciiLowerCase(name) === attribute.name || kebabCase(name) === attribute.name);
+  const bound = given.find(attribute => attribute.kind === "attribute" && attribute.target === undefined);
+  const literal = given.find(attribute => attribute.kind === "literal");
+  const fallback = "default" in contract ? literalValueSource(contract.default) : "null";
+  if (bound?.kind === "attribute" && bound.expressionPlan !== undefined) {
+    context.usesEntryChecks = true;
+    const checked = context.freshIdentifier("checked");
+    return `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(checkListedProp((${lowering.value(bound.expressionPlan.ast, scope)}) ?? ${fallback}, ${JSON.stringify(normalizeType(contract.type))}, false, ${!contract.required}))`;
+  }
+  if (literal?.kind === "literal") {
+    const converted = invocationValue(contract, literal.value, "html", true);
+    if (converted !== undefined) return literalValueSource(converted);
+  }
+  return fallback;
+}
+
+function presetEntry(
+  child: ElementNode, preset: ComponentDefinition, delegate: ComponentDefinition, scope: Scope, lowering: Lowering, context: RenderContext,
+): { readonly tag: string; readonly fields: readonly string[]; readonly slots: readonly string[] } | undefined {
+  const root = preset.template;
+  const named = presetSlotNames(preset);
+  if (root.name !== delegate.contract.tag || root.flow !== undefined || named === undefined
+    || preset.controller !== undefined || preset.module !== undefined || delegate.module !== undefined) return undefined;
+  const inputs = preset.contract.props;
+  const props = Object.entries(delegate.contract.props);
+  if (Object.values(inputs).some(prop => prop.select !== undefined) || props.some(([, prop]) => prop.select !== undefined)) return undefined;
+  if (root.attributes.some((attribute, index) => attribute.kind === "forward" && index !== 0)) return undefined;
+  // A root binding can read values already available before these two instances render.
+  if (root.attributes.some(attribute => attribute.kind === "attribute" && attribute.target === undefined
+    && (attribute.twoWay || attribute.expressionPlan?.dependencies.some(dependency => !Object.hasOwn(inputs, dependency.split(".")[0]!))))) return undefined;
+  // An unconsumed caller input may reach the delegate as an HTML attribute. Keep the existing
+  // unsupported case until the descriptor can share the invocation's full forwarding preparation.
+  if (root.attributes[0]?.kind === "forward" && props.some(([name]) => child.attributes.some(attribute =>
+    (attribute.name === asciiLowerCase(name) || attribute.name === kebabCase(name)) && !Object.hasOwn(inputs, name)))) return undefined;
+  const presetScope: Scope = {
+    ...referenceContext(preset),
+    code: new Map(Object.entries(inputs).map(([name, contract]) => [name, entryPropValue(name, contract, child, scope, lowering, context)])),
+    types: new Map(Object.entries(inputs).map(([name, contract]) => [name, { ...present(normalizeType(contract.type)), nullable: propValueIsNullable(contract) }])),
+  };
+  const fields = props.map(([name, contract]) => `${objectKey(name)}: () => ${entryPropValue(name, contract, root, presetScope, lowering, context)}`);
+  const imports = context.presetImports.get(child.name) ?? new Map<string, string>();
+  context.presetImports.set(child.name, imports);
+  const slots = [...named].map(slot => {
+    const exportName = presetSlotExport(slot);
+    let local = imports.get(exportName);
+    if (local === undefined) imports.set(exportName, local = context.freshIdentifier("htmlNextPresetSlot"));
+    const explicit = root.children.some(node => projectionSlot(node) === slot && node.kind === "element" && node.name === "template");
+    return `${objectKey(slot)}: [${local}, {}, ${!explicit}]`;
+  });
+  return { tag: delegate.contract.tag, fields, slots };
+}
+
 /**
  * For an invocation of a component whose slot declares `as` (components#slot-accepts-as): each list the
  * consumer builds, as `{@const}` declarations with the snippets its children's slots render through
@@ -462,10 +538,6 @@ function childListSource(node: ElementNode, scope: Scope, lowering: Lowering, co
     const list = context.freshIdentifier(`${isScriptIdentifier(declaration.as!) ? declaration.as! : "children"}List`);
     const depth = context.eachKeys.length;
     let place = 0;
-    const slotOf = (child: TemplateNode): string => {
-      const slot = child.kind === "element" ? child.attributes.find((entry) => entry.kind === "literal" && entry.name === "slot") : undefined;
-      return slot?.kind === "literal" ? slot.value : "";
-    };
     // Each child's item: its key parts (place, then each enclosing row's key), prop reads and slot
     // snippets; or a warning for content the slot leaves out. `locals` are the rows' names its snippets read.
     const items = (nodes: readonly TemplateNode[], scope: Scope, keys: readonly string[], locals: readonly string[]): string[] => nodes.flatMap((child): string[] => {
@@ -515,10 +587,13 @@ function childListSource(node: ElementNode, scope: Scope, lowering: Lowering, co
       if (child.name === "template" && child.flow === undefined) return items(child.children, scope, keys, locals);
       const definition = context.componentGraph?.get(child.name);
       if (!accepts.includes(child.name) || definition === undefined) {
-        // A preset counts by lineage, but is not supported yet.
-        let delegated: string | undefined;
-        for (let at = definition; delegated === undefined && at?.root?.kind === "component"; at = context.componentGraph?.get(at.root.tag)) {
-          if (accepts.includes(at.root.tag)) delegated = at.root.tag;
+        const delegated = componentLineage(child.name, tag => context.componentGraph?.get(tag)).slice(1).find(tag => accepts.includes(tag));
+        const target = delegated === undefined ? undefined : context.componentGraph?.get(delegated);
+        const entry = definition === undefined || target === undefined ? undefined : presetEntry(child, definition, target, scope, lowering, context);
+        if (entry !== undefined) {
+          const at = place++;
+          context.listedChildren.set(child.children, { list, place: at, depth, slots: new Set() });
+          return [`[[${[String(at), ...keys].join(", ")}], ${quote(entry.tag)}, { ${entry.fields.join(", ")} }, { ${entry.slots.join(", ")} }]`];
         }
         return [warning(delegated === undefined ? `${named} accepts ${listedNames(accepts)}; this \`<${child.name}>\` is left out.`
           : `\`<${child.name}>\` is a preset of \`${delegated}\`, which ${named} accepts; a preset among accepted children is not supported yet, so it is left out.`)];
@@ -526,25 +601,11 @@ function childListSource(node: ElementNode, scope: Scope, lowering: Lowering, co
       // Each prop as the child's own instance first resolves it: a literal converts by its declared type, a
       // bound value passes the child's check (`checkPropInput`), and null, absent and rejected input take the
       // default, or null. Once the child renders, its entry reads the child's own props (`ownChild`).
-      const props = Object.entries(definition.contract.props).map(([prop, contract]) => {
-        const given = child.attributes.filter((attribute) => asciiLowerCase(prop) === attribute.name || kebabCase(prop) === attribute.name);
-        const bound = given.find((attribute) => attribute.kind === "attribute" && attribute.target === undefined);
-        const literal = given.find((attribute) => attribute.kind === "literal");
-        const fallback = "default" in contract ? literalValueSource(contract.default) : "null";
-        let value = fallback;
-        if (bound?.kind === "attribute" && bound.expressionPlan !== undefined) {
-          context.usesEntryChecks = true;
-          const checked = context.freshIdentifier("checked");
-          value = `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(checkListedProp((${lowering.value(bound.expressionPlan.ast, scope)}) ?? ${fallback}, ${JSON.stringify(normalizeType(contract.type))}, false, ${!contract.required}))`;
-        } else if (literal?.kind === "literal") {
-          const converted = invocationValue(contract, literal.value, "html", true);
-          if (converted !== undefined) value = literalValueSource(converted);
-        }
-        return `${objectKey(prop)}: () => ${value}`;
-      });
+      const props = Object.entries(definition.contract.props).map(([prop, contract]) =>
+        `${objectKey(prop)}: () => ${entryPropValue(prop, contract, child, scope, lowering, context)}`);
       const groups = new Map<string, TemplateNode[]>();
       for (const grandchild of child.children) {
-        const slot = slotOf(grandchild);
+        const slot = projectionSlot(grandchild);
         groups.set(slot, [...groups.get(slot) ?? [], grandchild]);
       }
       const hoisted = new Set<string>();
@@ -587,7 +648,7 @@ function childListSource(node: ElementNode, scope: Scope, lowering: Lowering, co
       context.listedChildren.set(child.children, { list, place: at, depth, slots: hoisted });
       return [...warnings, `[[${[String(at), ...keys].join(", ")}], ${quote(child.name)}, { ${props.join(", ")} }, { ${slots.join(", ")} }]`];
     });
-    const built = items(node.children.filter((child) => slotOf(child) === slotName), scope, [], []);
+    const built = items(node.children.filter((child) => projectionSlot(child) === slotName), scope, [], []);
     declarations += `{@const ${list} = childList(() => [${built.join(", ")}])}`;
     bindings.push(`${quote(slotName)}: ${list}`);
   }
@@ -867,9 +928,15 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
       const firstRetention = context.retentions.size;
       // A slot's first `<template slot>` is its whole content, as in the live runtime.
       const content = scoped ? carrier!.children : (carrier === undefined ? children : [carrier]).map(projectedNode);
-      const markup = content.map((child) => renderNode(child, false, projectedScope, lowering, context)).join("");
+      const exported = root && context.presetBridge && slot !== "";
+      const markup = content.map(child => {
+        const rendered = renderNode(child, false, projectedScope, lowering, context);
+        return !exported || child.kind !== "element" ? rendered : rendered.replace(/^<[^\s/>]+/, tag => `${tag} {@attach typeof ${alias}.a === "function" ? ${alias}.a : undefined}`);
+      }).join("");
       const ownership = localOwnership(context, firstHtml, firstRetention);
-      snippetDeclarations += `{#snippet ${snippet}(${alias}: Record<string, any>)}${ownership}${markup}{/snippet}`;
+      const declaration = `{#snippet ${snippet}(${alias}: Record<string, any>)}${ownership}${markup}{/snippet}`;
+      if (exported) context.presetSlots.push({ exportName: presetSlotExport(slot), local: snippet, markup: declaration });
+      else snippetDeclarations += declaration;
       // A snippet that renders nothing still fills its slot, so a slot of only `$if` elements passes
       // its snippet while one renders, and the receiving slot shows its fallback otherwise.
       const present = plainSourceCondition(children, carrier, scope, lowering, context);
@@ -924,6 +991,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     : `{...{ ${quote(SLOTS_PROP)}: { ${slotBindings.join(", ")} } }}`];
   if (listing !== undefined) bindings.push(listing.binding);
   if (listed !== undefined) bindings.push(`{...{ ${quote(ENTRY_PROP)}: [${listed.list}, [${[String(listed.place), ...context.eachKeys.slice(listed.depth)].join(", ")}]] }}`);
+  if (root && component && context.presetBridge) bindings.push(`{...{ ${quote(ENTRY_PROP)}: rest[${quote(ENTRY_PROP)}] }}`);
   const controlledNames = new Set(node.attributes.filter((attribute) => attribute.kind === "property" ||
     attribute.kind === "attribute" && attribute.twoWay)
     .map((attribute) => attribute.name));
@@ -1707,10 +1775,13 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     types,
   };
   const lowering = new Lowering("warnUnless");
+  const presetRootTag = definition.root?.kind === "component" ? definition.root.tag : undefined;
+  const presetBridge = presetRootTag !== undefined && definition.template.flow === undefined && presetSlotNames(definition) !== undefined
+    && [...options.componentGraph?.values() ?? []].some(other => Object.values(other.contract.slots ?? {}).some(slot => slot.as !== undefined && slot.accepts?.includes(presetRootTag)));
   const context: RenderContext = { lowering, definition, availability, observe: source => inputScope(source, (name, read) => read !== scope.code.get(name) ? undefined
     : Object.hasOwn(definition.contract.props, name) ? `inputStatus(${quote(name)}, true)`
       : availability.get(name) ?? (computed.some(value => value.name === name) ? read.replace(/\.get\(\)$/, ".status()") : undefined)), handlerNames, inputNames, imports: new Set(), slotsByTag: options.slotsByTag, usesScopedSlots: false, propContractsByTag: options.propContractsByTag,
-    componentGraph: options.componentGraph, eachKeys: [], listedChildren: new Map(), usesChildOutlets: false, plainSlots, outletProps: [],
+    componentGraph: options.componentGraph, eachKeys: [], listedChildren: new Map(), presetBridge, presetSlots: [], presetImports: new Map(), usesChildOutlets: false, plainSlots, outletProps: [],
     ...(styles.hashed === true ? { styleOwner: definition.contract.tag } : {}),
     hostClass: styles.components !== undefined, styledComponents: new Set(styles.components ?? []),
     receivesHostScope: [...options.componentGraph?.values() ?? []].some(other =>
@@ -1950,7 +2021,10 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(!context.usesEntryChecks ? [] : [`import { checkPropInput as checkListedProp } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(usesControllerTypeChecks ? [`import { acceptsControllerWrite } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(hasProps || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 ? [`import { ${hasProps ? "PropInputs, type InputBindings, checkPropInput, mountPropValidity, updatePropValidity, " : ""}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computed.length === 0 ? "" : ", inputComputed"}${computed.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length === 0 ? "" : ", copyStateSeed"}${usesController && hasProps ? ", propValidityState" : ""}${selectors.length === 0 ? "" : ", selectedPropNode, selectedBindingNode, retainedBindingInput, htmlPropValue"}${structuredInputs.size > 0 ? ", parseHtmlLiteral" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
-    ...[...context.imports].sort().map((tag) => `import ${componentName(tag)} from ${quote(options.importSpecifier?.(tag) ?? `./${componentName(tag)}.svelte`)};`),
+    ...[...context.imports].sort().map(tag => {
+      const named = [...context.presetImports.get(tag) ?? []].map(([exported, local]) => `${exported} as ${local}`);
+      return `import ${componentName(tag)}${named.length === 0 ? "" : `, { ${named.join(", ")} }`} from ${quote(options.importSpecifier?.(tag) ?? `./${componentName(tag)}.svelte`)};`;
+    }),
     ...(context.usesChildOutlets ? [`import HtmlNextContextScope from ${quote(options.contextSpecifier ?? SVELTE_CONTEXT_SPECIFIER)};`] : []),
     ...(nestedDepthLimit === undefined ? [] : [
       `const ${nestedDepthName} = getContext<number>("html-next:nested-depth") ?? 0;`,
@@ -2224,12 +2298,14 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
   body = lowering.referenceDeclarations().join("\n") + "\n" + body;
   const formatted = formatSvelteScript(body, `${definition.contract.name}.ts`).trimEnd().split("\n").map((line) => line === "" ? line : `  ${line}`).join("\n");
   const style = styles.css === "" ? "" : `\n<style>\n${formatSvelteScript(styles.css, `${definition.contract.name}.css`).trimEnd().split("\n").map((line) => line === "" ? line : `  ${line}`).join("\n")}\n</style>\n`;
-  const component = `<!-- Generated by HTML Next ${version} for Svelte 5. Do not edit. -->\n${open}\n${formatted}\n</script>\n\n${template}\n${style}`;
+  const presetExports = context.presetSlots.length === 0 ? "" : `<script module>\n  export { ${context.presetSlots.map(slot => `${slot.local} as ${slot.exportName}`).join(", ")} };\n</script>\n`;
+  const exportedSnippets = context.presetSlots.map(slot => `${slot.markup}\n`).join("");
+  const component = `<!-- Generated by HTML Next ${version} for Svelte 5. Do not edit. -->\n${presetExports}${open}\n${formatted}\n</script>\n\n${template}\n${exportedSnippets}${style}`;
   return { component, usesHtml: context.htmlSites > 0,
     helpers: [
       ...(templateForwardsAttributes(definition.template) || context.usesNamespacedAttributes ? ["attributes" as const] : []),
       ...(options.modulePreparation === undefined ? [] : ["bindings" as const]),
-      ...(hasProps || context.usesSlotPropChecks || context.usesHtmlInputs || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 || usesControllerTypeChecks || context.usesComponentBindings || context.usesDeclaredFormats || target.events.length > 0 ||
+      ...(hasProps || context.usesEntryChecks || context.usesSlotPropChecks || context.usesHtmlInputs || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 || usesControllerTypeChecks || context.usesComponentBindings || context.usesDeclaredFormats || target.events.length > 0 ||
         (usesController && requestProps.length > 0) ? ["props" as const] : []),
       ...(context.htmlSites > 0 ? ["html" as const] : []),
       ...(context.usesEvents ? ["events" as const] : []),
