@@ -221,7 +221,7 @@ export function holdControls(root: Element): () => void {
   const held = [...root.matches(controls) ? [root] : [], ...root.querySelectorAll(controls)].map((control) => {
     const element = control as HTMLInputElement;
     heldControls.set(element, (heldControls.get(element) ?? 0) + 1);
-    const selection = element.localName === "select" ? undefined : [element.selectionStart, element.selectionEnd] as const;
+    const selection = element.localName === "select" ? undefined : [element.selectionStart, element.selectionEnd, element.selectionDirection] as const;
     return [element, element.value, element.checked, selection] as const;
   });
   return () => {
@@ -230,7 +230,7 @@ export function holdControls(root: Element): () => void {
       if (element.localName === "input" && element.checked !== checked) element.checked = checked;
       if (typeof selection?.[0] === "number" && typeof selection[1] === "number") {
         if (element === active) element.focus({ preventScroll: true });
-        element.setSelectionRange(selection[0], selection[1]);
+        element.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
       }
       const remaining = heldControls.get(element)! - 1;
       if (remaining) heldControls.set(element, remaining);

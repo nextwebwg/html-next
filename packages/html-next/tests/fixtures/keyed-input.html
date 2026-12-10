@@ -1,0 +1,10 @@
+<template component="x-keyed-list" status="early" summary="Keyed rows."><defs>
+  <state type="list(unknown)" name="rows" value="[{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]"></state>
+  <handler name="reorder"><set name="rows" expr:value="[{ id: 'c', label: 'C' }, { id: 'a', label: 'A' }, { id: 'b', label: 'Bee' }]"></set></handler>
+  <handler name="duplicate"><set name="rows" expr:value="[{ id: 'a', label: 'One' }, { id: 'a', label: 'Two' }]"></set></handler>
+  <handler name="recover"><set name="rows" expr:value="[{ id: 'b', label: 'B' }, { id: 'a', label: 'Again' }]"></set></handler>
+</defs><section><button type="button" class="reorder" on:click="reorder">Reorder</button>
+  <button type="button" class="duplicate" on:click="duplicate">Duplicate</button>
+  <button type="button" class="recover" on:click="recover">Recover</button>
+  <ul><li $each="row of $rows" $key="$row.id" from:data-id="$row.id"><span $value="$row.label"></span><input value="Authored" size="6"></li></ul>
+</section><style>:host { display: block; width: 180px; font: 16px/24px Arial, sans-serif; } li { border-bottom: 1px solid black; }</style></template>

@@ -1,4 +1,5 @@
 /** Components and cases rendered by Node and hydrated in a browser, by the live runtime and by compiled modules. */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
@@ -11,6 +12,7 @@ import { formattingSource } from "./formatting-fixture.js";
 
 export const definitions = [
   formattingSource,
+  readFileSync(new URL("./fixtures/keyed-input.html", import.meta.url), "utf8"),
   `<template component="ssr-inline"><defs>
     <state name="count" type="number" value="0"></state>
     <handler name="increment"><set name="count" expr:value="$count + 1"></set></handler>
@@ -42,6 +44,7 @@ export const definitions = [
     <section $attributes><button type="button" on:click="increment">Next</button><ssr-reader></ssr-reader><slot></slot></section></template>`,
   `<template component="ssr-control"><defs><state name="text" type="string" value="'initial'"></state></defs>
     <input bind:value="text" value="authored" $attributes></template>`,
+  `<template component="ssr-number-control"><input type="number" value="12"></template>`,
   `<template component="ssr-delegate"><ssr-counter $attributes><slot></slot></ssr-counter></template>`,
   `<template component="ssr-props"><defs>
     <prop name="items" type="list(string)" default="[]">Items.</prop>

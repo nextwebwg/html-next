@@ -35,6 +35,51 @@ describe.skipIf(process.env.HTMLNEXT_BROWSER_TEST !== "1")("Node render to brows
 
   for (const [engine, browserType] of [["Chromium", chromium], ["Firefox", firefox], ["WebKit", webkit]] as const) {
     for (const mode of ["live", "compiled"] as const) {
+      it(`${engine} preserves a pre-hydration backward selection in a keyed row (${mode})`, async () => {
+        const rendered = await renderComponents("<x-keyed-list></x-keyed-list>", { definitions });
+        const browser = await browserType.launch({ headless: true });
+        try {
+          const page = await browser.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", error => errors.push(error.message));
+          await page.setContent(`<form>${rendered.html}</form>`);
+          await page.addScriptTag({ path: mode === "compiled" ? compiledBundle : bundle });
+          const state = await page.evaluate(async ({ mode, definitionJSON }) => {
+            const form = document.querySelector("form")!;
+            const root = form.firstElementChild!;
+            const selector = 'li[data-id="c"] input';
+            const input = root.querySelector<HTMLInputElement>(selector)!;
+            input.value = "Edited";
+            input.focus();
+            input.setSelectionRange(1, 4, "backward");
+
+            if (mode === "compiled") {
+              (window as any).HtmlCompiled.factories["x-keyed-list"]({}, undefined, root);
+            } else {
+              const runtime = (window as any).HtmlRuntime;
+              runtime.registerComponentDefinitions(JSON.parse(definitionJSON));
+              runtime.lowerDocument();
+            }
+            await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+            const adopted = {
+              retained: form.querySelector(selector) === input,
+              focused: document.activeElement === input,
+              value: input.value,
+              defaultValue: input.defaultValue,
+              selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+            };
+            form.reset();
+            return { ...adopted, resetValue: input.value };
+          }, { mode, definitionJSON: JSON.stringify(definitions) });
+          assert.deepEqual(errors, []);
+          assert.deepEqual(state, {
+            retained: true, focused: true, value: "Edited", defaultValue: "Authored",
+            selection: [1, 4, "backward"], resetValue: "Authored",
+          });
+        } finally { await browser.close(); }
+      });
+
       it(`${engine} retains finite destinations across invalid numeric results and recovery (${mode})`, async () => {
         const rendered = await renderComponents('<ssr-finite-results id="subject"></ssr-finite-results>', { definitions: numericDefinitions });
         const browser = await browserType.launch({ headless: true });

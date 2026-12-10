@@ -2835,7 +2835,7 @@ function renderInstance(
       focused: element.ownerDocument.activeElement === element,
       ...(element instanceof HTMLInputElement ? { checked: element.checked } : {}),
       ...(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
-        ? { selectionStart: element.selectionStart, selectionEnd: element.selectionEnd }
+        ? { selectionStart: element.selectionStart, selectionEnd: element.selectionEnd, selectionDirection: element.selectionDirection }
         : {}),
     } : undefined;
   // An adopted root already holds the server's ordered literal and forwarded attribute writes,
@@ -2960,7 +2960,7 @@ function renderInstance(
       typeof controlState.selectionEnd === "number"
     ) {
       if (controlState.focused) element.focus({ preventScroll: true });
-      element.setSelectionRange(controlState.selectionStart, controlState.selectionEnd);
+      element.setSelectionRange(controlState.selectionStart, controlState.selectionEnd, controlState.selectionDirection ?? undefined);
     }
   }
   bindEvents(element, node, scope, context, invocation);
@@ -3926,7 +3926,7 @@ function prepareRuntimeInvocation(
     ? invocation.ownerDocument.activeElement
     : null;
   const focusedSelection = focusedControl instanceof HTMLInputElement || focusedControl instanceof HTMLTextAreaElement
-    ? [focusedControl.selectionStart, focusedControl.selectionEnd] as const
+    ? [focusedControl.selectionStart, focusedControl.selectionEnd, focusedControl.selectionDirection] as const
     : undefined;
   // An accepted child its list already read keeps that prop scope, so its entry and instance agree.
   const cached = earlyInvocations.get(invocation);
@@ -4112,7 +4112,7 @@ function prepareRuntimeInvocation(
       (focusedControl instanceof HTMLInputElement || focusedControl instanceof HTMLTextAreaElement) &&
       typeof focusedSelection[0] === "number" &&
       typeof focusedSelection[1] === "number"
-    ) focusedControl.setSelectionRange(focusedSelection[0], focusedSelection[1]);
+    ) focusedControl.setSelectionRange(focusedSelection[0], focusedSelection[1], focusedSelection[2] ?? undefined);
   }
   if (!hydration) addAttributeToken(nativeRoot, COMPONENT_ATTRIBUTE, definition.contract.tag);
   instance.element = nativeRoot;

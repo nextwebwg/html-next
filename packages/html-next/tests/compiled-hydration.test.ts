@@ -56,6 +56,56 @@ afterEach(() => {
 });
 
 describe("compiled hydration of Node output", () => {
+  it.each(["live", "compiled"] as const)("preserves a pre-hydration backward selection in a keyed row (%s)", async (mode) => {
+    const rendered = await renderComponents("<x-keyed-list></x-keyed-list>", { definitions });
+    const { document, runtime } = await page(`<form>${rendered.html}</form>`);
+    const form = document.querySelector<HTMLFormElement>(`#${mode} form`)!;
+    const root = form.firstElementChild!;
+    const input = root.querySelector<HTMLInputElement>('li[data-id="c"] input')!;
+    input.value = "Edited";
+    input.focus();
+    input.setSelectionRange(1, 4, "backward");
+
+    if (mode === "compiled") runtime.factories["x-keyed-list"]!({}, undefined, root);
+    else {
+      runtime.registerComponentDefinitions(definitions);
+      runtime.lowerDocument();
+    }
+    await flush();
+
+    assert.equal(form.querySelector('li[data-id="c"] input'), input);
+    assert.equal(document.activeElement, input);
+    assert.equal(input.value, "Edited");
+    assert.equal(input.defaultValue, "Authored");
+    assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [1, 4, "backward"]);
+    form.reset();
+    assert.equal(input.value, "Authored");
+  });
+
+  it.each(["live", "compiled"] as const)("adopts an edited number input without a text selection (%s)", async (mode) => {
+    const rendered = await renderComponents("<ssr-number-control></ssr-number-control>", { definitions });
+    const { document, runtime } = await page(`<form>${rendered.html}</form>`);
+    const form = document.querySelector<HTMLFormElement>(`#${mode} form`)!;
+    const input = form.querySelector("input")!;
+    input.value = "34";
+    input.focus();
+
+    if (mode === "compiled") runtime.factories["ssr-number-control"]!({}, undefined, input);
+    else {
+      runtime.registerComponentDefinitions(definitions);
+      runtime.lowerDocument();
+    }
+    await flush();
+
+    assert.equal(form.querySelector("input"), input);
+    assert.equal(document.activeElement, input);
+    assert.equal(input.value, "34");
+    assert.equal(input.defaultValue, "12");
+    assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [null, null, null]);
+    form.reset();
+    assert.equal(input.value, "12");
+  });
+
   it("resolves preset child props and projects the delegate's slots in fresh and hydrated output", async () => {
     const borrower = '<li $each="column of $columns" $key="$column">{$column.field}<slot of="$column" name="detail"></slot></li>';
     const source = acceptedChildSource.replace('<li $each="column of $columns" $key="$column">{$column.field}</li>', borrower);

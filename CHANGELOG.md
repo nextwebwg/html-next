@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Preserve the direction of text selections made before live or compiled native hydration.
+
 - Rebuild connected native owners when a delegated definition changes, preserving projected controls, compatible state and parent bindings.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
