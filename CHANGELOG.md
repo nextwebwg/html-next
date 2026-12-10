@@ -28,6 +28,8 @@
 
 - Resolve Vue accepted presets from their literal local state on the first render and keep the list, borrowed named content and mounted preset in sync as that state changes.
 
+- Exercise rejected Vue column content through public consumers and check authored stray text separately.
+
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
