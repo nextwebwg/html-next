@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Resolve React and Preact accepted presets from synchronous prop seeds and structured initial state before the receiver renders.
+
 - Preserve the direction of text selections made before live or compiled native hydration.
 
 - Keep focus on controls in matching server-rendered list rows during live hydration.
