@@ -32,7 +32,8 @@ export const borrowedChildSource = acceptedChildSource
 export const borrowedChildAuthor = childAuthor()
   .replace("<main>", `<defs><state name="label" type="string" value="resolved"></state>
     <handler name="change"><set name="label" expr:value="'changed'"></set></handler></defs>
-    <main><button type="button" on:click="change">Change</button>`)
+    <article><button type="button" on:click="change">Change</button>`)
+  .replace("</main>", "</article>")
   .replace('label="resolved"', 'from:label="$label"');
 
 export const acceptedChildLineageCase = {

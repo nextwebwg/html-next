@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
+
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
