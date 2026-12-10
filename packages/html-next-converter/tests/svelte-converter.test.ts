@@ -14,7 +14,7 @@ import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
 
 import { convertComponents } from "../src/index.js";
 import { formattingSource } from "../../html-next/tests/formatting-fixture.js";
-import { selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
+import { coldSelectedPresetCase, selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
 import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const temporary: string[] = [];
@@ -92,18 +92,37 @@ for (const mode of ["application", "library"] as const) {
         ["#list p", "#delegate", "#delegate input"].forEach((selector, index) => assert.equal(document.querySelector(selector), kept[index]));
       }
     });
-    await writeFile(join(root, "cold.html"), definition.replace('name="step" type="integer" value="0"', 'name="step" type="integer" value="2"'));
-    const cold = join(root, "cold");
-    await convertComponents({ mode, target: "svelte", root, outDirectory: cold, entries: ["cold.html"] });
-    const coldSource = await readFile(join(cold, "svelte/XPage.svelte"), "utf8");
-    const { window: rejected } = new JSDOM(await serverHtml(cold, "XPage", coldSource), { runScripts: "outside-only" });
+  });
+
+  it(`exposes cold invalid selected Svelte preset values in ${mode}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "html-next-svelte-cold-selected-"));
+    temporary.push(root);
+    const { definition } = conformanceScene(coldSelectedPresetCase.source);
+    await writeFile(join(root, "preset.html"), definition);
+    const out = join(root, "out");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["preset.html"] });
+    const source = await readFile(join(out, "svelte/XPage.svelte"), "utf8");
+    const probe = Function("q", coldSelectedPresetCase.expect.probe);
+    const read = (document: Document): unknown => probe((selector: string) => document.querySelector(selector));
+    const { window } = new JSDOM(await serverHtml(out, "XPage", source), { runScripts: "outside-only" });
     try {
-      const text = (selector: string) => rejected.document.querySelector(selector)?.textContent;
-      assert.deepEqual([text("#count"), text("#list span"), text("#delegate strong"), text("#list em"), text("#delegate em")],
-        ["1", "number:", "number:", "Borrowed ", "Owned "]);
+      assert.deepEqual(read(window.document), coldSelectedPresetCase.expect.result, "server markup");
     } finally {
-      rejected.close();
+      window.close();
     }
+    await withMountedSvelte(out, "XPage", {}, (document, flush) => {
+      assert.deepEqual(read(document), coldSelectedPresetCase.expect.result, "client mount");
+      const delegate = document.querySelector("#delegate")!;
+      const validity = (delegate as Element & { readonly validity: ValidityState }).validity;
+      assert.equal(validity.badInput, true);
+      for (const step of coldSelectedPresetCase.expect.after) {
+        Function("document", step.action)(document);
+        flush();
+        assert.deepEqual(read(document), step.result);
+        assert.equal(document.querySelector("#delegate"), delegate);
+        assert.equal((delegate as Element & { readonly validity: ValidityState }).validity.valid, true);
+      }
+    });
   });
 
   it(`lowers Svelte output values as attributes in ${mode}`, async () => {

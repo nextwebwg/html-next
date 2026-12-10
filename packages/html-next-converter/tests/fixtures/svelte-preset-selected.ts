@@ -43,3 +43,13 @@ export const selectedPresetCase = {
     ],
   },
 } satisfies ConformanceCase;
+
+export const coldSelectedPresetCase = {
+  ...selectedPresetCase,
+  name: "cold invalid selected presets expose raw validity and keep the checked list value empty",
+  source: selectedPresetCase.source.replace('name="step" type="integer" value="0"', 'name="step" type="integer" value="2"'),
+  expect: {
+    ...selectedPresetCase.expect,
+    result: { ...result("number", ""), invalid: "true" },
+  },
+} satisfies ConformanceCase;

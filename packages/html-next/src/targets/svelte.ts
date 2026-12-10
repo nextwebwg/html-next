@@ -176,6 +176,7 @@ function checkSupported(definition: ComponentDefinition): { importedNames: Reado
 }
 
 interface RenderContext {
+  usesServerSelectedValidity?: boolean;
   usesHtmlInputs?: boolean;
   usesInputStatus?: boolean;
   usesInputExpressions?: boolean;
@@ -1723,10 +1724,16 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     });
     attributes.splice(0, attributes.length, `{...(${invocationPropRecord(jsxAttributeRecord(inputs), htmlInputs)} as any)}`, ...attachments);
   }
-  if (!component && (forwards || outputValue || node.attributes.some(attribute => Object.hasOwn(Object.prototype, attribute.name)))) {
+  const serverValidity = root && !component && !["button", "fieldset", "input", "object", "output", "select", "textarea"].includes(node.name)
+    ? Object.entries(context.definition.contract.props).filter(([, prop]) => prop.select !== undefined).map(([name]) => name) : [];
+  if (serverValidity.length > 0) context.usesServerSelectedValidity = true;
+  if (!component && (forwards || outputValue || serverValidity.length > 0 || node.attributes.some(attribute => Object.hasOwn(Object.prototype, attribute.name)))) {
     const attachments = attributes.filter(attribute => attribute.startsWith("{@attach") || attribute.startsWith("bind:"));
     const inputs = attributes.filter(attribute => !attachments.includes(attribute));
-    attributes.splice(0, attributes.length, `{...nativeAttributes(${jsxAttributeRecord(inputs)}${outputValue ? ", true" : ""})}`, ...attachments);
+    const native = `nativeAttributes(${jsxAttributeRecord(inputs)}${outputValue ? ", true" : ""})`;
+    const validity = serverValidity.length === 0 ? native
+      : `serverSelectedValidity(${native}, typeof document === 'undefined' && (${serverValidity.map(name => `selectedStatusInput(${quote(name)})?.status.ready`).join(" || ")}) ? { contract: propValidityContract, values: propInputValues } : undefined)`;
+    attributes.splice(0, attributes.length, `{...${validity}}`, ...attachments);
   }
   if (!component && isVoidElement(node.name)) return layoutElement(name, attributes);
   const previousBoundSelect = context.boundSelect;
@@ -1847,7 +1854,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
   };
   const reserved = new Set(("await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield arguments eval undefined NaN Infinity globalThis window document String Number Boolean Object Array Symbol Map Set WeakMap WeakSet Reflect JSON Math Date RegExp Intl Promise Error TypeError CustomEvent Event Element HTMLElement Node HTMLInputElement HTMLTextAreaElement HTMLSelectElement queueMicrotask requestAnimationFrame "
     + "applyNamespacedAttributes htmlNextPrepared htmlNextPreparationId htmlNextPlaced htmlNextAccepted htmlNextPlain checkListedProp retainedBindingInput htmlPropValue parseHtmlLiteral acceptsBindingDestination classText styleText Decoration Props Snippet untrack useComponentHost useLifecycle propValidityState getContext setContext getAllContexts HtmlNextContextScope rootElement rootFocusPending event children slots rest rootAttrs rootMetadata nativeAttributes htmlAttributeInputs invocationProps forwardedAttrs forwardedAttributes next guard detail warnUnless write isString isNumber isInteger isBoolean rootAttributes publishState injectContext writePath checkedSlot setProperty decorate checkedProps acceptedProps inputAccepted propValidityContract propInputValues hostState hostStateTokens checkedProp selectedPropNode selectedBindingNode mountPropValidity updatePropValidity attachGenericBinding attachBoundControl syncBoundControl controlDefaults prepareHydrationControls observeBoundOptions BoundDefaults attachNativeEvents dispatchDeclared dispatchDeclaredTargets reflectedProp retainedSanitizedHtml useDataRead cycleCheckedComputed retainedValue retainedStructuralValue truthy text attribute math arithmetic concat join sortBy eachRows uniqueKeys").split(" "));
-  for (const name of ["PropInputs", "InputBindings", "propInputs", "statusInputs", "inputVersion", "inputStatus", "inputReads", "checkPropInput", "requireInputStatus", "READY_INPUT", "UNRESOLVED_INPUT", "inputComputed", "inputRead", "inputDefault", "evaluateInput", "initializedState", "copyStateSeed"]) reserved.add(name);
+  for (const name of ["PropInputs", "InputBindings", "propInputs", "statusInputs", "inputVersion", "inputStatus", "inputReads", "checkPropInput", "requireInputStatus", "READY_INPUT", "UNRESOLVED_INPUT", "inputComputed", "inputRead", "inputDefault", "evaluateInput", "initializedState", "copyStateSeed", "selectedStatusInput", "selectedStatusValidity", "mountSveltePropValidity", "updateSveltePropValidity", "serverSelectedValidity"]) reserved.add(name);
   for (const name of ["invocationInput", "checkedForwardedInputs", "ownPresetSlotScope"]) reserved.add(name);
   for (const name of [...importedNames, ...SVELTE_RENDER_EXPORTS]) reserved.add(name);
   const inputNames = new Map(target.props.map((prop) => [prop.name, freshIdentifier("htmlNextInputValue")]));
@@ -2000,7 +2007,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     `${quote(listenerProp)}?: (${requestListenerType(request)}) | null;`,
   ])].join("\n  ");
   const selectedInputs = new Map(target.props.filter((prop) => prop.contract.select !== undefined).map((prop) => [prop.name, {
-    raw: freshIdentifier("htmlNextInput"), retain: freshIdentifier("htmlNextBoundInput"),
+    raw: freshIdentifier("htmlNextInput"), retain: freshIdentifier("htmlNextBoundInput"), validity: freshIdentifier("htmlNextStatusValidity"),
   }]));
   const structuredInputs = new Set(target.props.filter((prop) => prop.contract.select?.options.some((option) => hasStructuredHtmlInput(option.type))).map((prop) => prop.name));
   const structuredReader = (name: string): string => structuredInputs.has(name) ? ", parseHtmlLiteral" : "";
@@ -2042,10 +2049,23 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     const selector = values !== undefined && Object.hasOwn(definition.contract.props, select.from) ? `${values}[${quote(select.from)}]` : selectorSource(select.from);
     return `${binding ? "selectedBindingNode" : "selectedPropNode"}(${selector}, ${literalValueSource(select.options)})`;
   };
+  const validityOwner = freshIdentifier("htmlNextValidityOwner");
+  const validityInputSource = (prop: (typeof target.props)[number]): string => {
+    const name = quote(prop.name);
+    if (selectors.includes(prop.name)) return `checkedProps[${name}]`;
+    const select = prop.contract.select;
+    if (select === undefined) return inputSource(prop.name);
+    const input = inputNames.get(prop.name);
+    const literal = `${literalInputName}(${name}, ${inputSource(prop.name)}, ${selectorSource(select.from)})`;
+    const raw = `htmlPropValue(${input}.raw, ${propTypeSource(prop, true)}${structuredReader(prop.name)})`;
+    const fallback = `${input}.html ? Object.hasOwn((rest[${quote(BINDING_INPUTS_PROP)}] as object | undefined) ?? {}, ${name}) ? ${raw} : ${literal} : ${inputSource(prop.name)}`;
+    return `${selectedInputs.get(prop.name)!.validity}(selectedStatusInput(${name}), propInputs.supplied(${name}), () => propInputs.inputValue(${name}), () => ${fallback})`;
+  };
   const selectedInputSources = target.props.flatMap((prop) => {
     const input = selectedInputs.get(prop.name);
     if (input === undefined) return [];
     return [
+      `const ${input.validity} = selectedStatusValidity();`,
       `const ${input.retain} = retainedBindingInput((value: unknown) => { acceptedProps[${quote(prop.name)}] = value; }, ${"default" in prop.contract ? literalValueSource(prop.contract.default) : "null"}${structuredReader(prop.name)});`,
       `let ${inputNames.get(prop.name)} = $derived.by(() => ${input.retain}((rest[${quote(BINDING_INPUTS_PROP)}] as Record<string, () => { value: unknown; attribute: string | undefined } | symbol> | undefined)?.[${quote(prop.name)}], () => ({ value: ${literalInputName}(${quote(prop.name)}, ${input.raw}, ${selectorSource(prop.contract.select!.from)}, true), raw: (rest[${quote(LITERAL_INPUTS_PROP)}] as Record<string, { raw: unknown }> | undefined)?.[${quote(prop.name)}]?.raw ?? ${input.raw} ?? null, html: Object.hasOwn((rest[${quote(LITERAL_INPUTS_PROP)}] as object | undefined) ?? {}, ${quote(prop.name)}) }), ${propTypeSource(prop, true)}));`,
     ];
@@ -2192,7 +2212,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(!context.usesEntryChecks ? [] : [`import { checkPropInput as checkListedProp } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(context.usesSelectedEntryTypes && selectors.length === 0 ? [`import { selectedPropNode } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(usesControllerTypeChecks ? [`import { acceptsControllerWrite } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
-    ...(hasProps || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 ? [`import { ${hasProps ? "PropInputs, type InputBindings, checkPropInput, mountPropValidity, updatePropValidity, " : ""}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computed.length === 0 ? "" : ", inputComputed"}${computed.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length === 0 ? "" : ", copyStateSeed"}${usesController && hasProps ? ", propValidityState" : ""}${selectors.length === 0 ? "" : ", selectedPropNode, selectedBindingNode, retainedBindingInput, htmlPropValue"}${structuredInputs.size > 0 ? ", parseHtmlLiteral" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
+    ...(hasProps || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 ? [`import { ${hasProps ? "PropInputs, type InputBindings, checkPropInput, mountSveltePropValidity, updateSveltePropValidity, " : ""}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computed.length === 0 ? "" : ", inputComputed"}${computed.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length === 0 ? "" : ", copyStateSeed"}${usesController && hasProps ? ", propValidityState" : ""}${selectors.length === 0 ? "" : ", selectedPropNode, selectedBindingNode, retainedBindingInput, htmlPropValue, selectedStatusValidity"}${context.usesServerSelectedValidity ? ", serverSelectedValidity" : ""}${structuredInputs.size > 0 ? ", parseHtmlLiteral" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...[...new Set([...context.imports, ...context.presetImports.keys()])].sort().map(tag => {
       const named = [...context.presetImports.get(tag) ?? []].map(([exported, local]) => `${exported} as ${local}`);
       const bindings = [...context.imports.has(tag) ? [componentName(tag)] : [], ...named.length > 0 ? [`{ ${named.join(", ")} }`] : []];
@@ -2323,6 +2343,11 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
       "  default: return { ok: false }; } } });",
       "const inputAccepted = Object.create(null) as Record<string, boolean>;",
       ...(selectedInputs.size === 0 ? [] : [
+        "function selectedStatusInput(name: string) {",
+        `  if (Object.hasOwn((rest[${quote(BINDING_INPUTS_PROP)}] as object | undefined) ?? {}, name)) return undefined;`,
+        "  const bindings = statusInputs as InputBindings | undefined;",
+        "  return bindings !== undefined && Object.hasOwn(bindings, name) ? bindings[name]?.() : undefined;",
+        "}",
         `const ${literalInitialsName} = new Map<string, unknown>();`,
         `function ${literalInputName}(name: string, initial: unknown, selector: unknown, once = false): unknown {`,
         `  const literals = rest[${quote(LITERAL_INPUTS_PROP)}] as Record<string, { options?: readonly (readonly [unknown, unknown])[] }> | undefined;`,
@@ -2354,14 +2379,15 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
       }).join(", ")} };`,
       "const inputStatus = (name: string, handlesError: boolean) => requireInputStatus(inputReads[name]!.status, handlesError);",
       `const propValidityContract = ${literalValueSource(validityContract)} as const;`,
-      `let propInputValues = $derived.by(() => ({ ...checkedProps, ${target.props.map((prop) => `${objectKey(prop.name)}: ${selectors.includes(prop.name) ? `checkedProps[${quote(prop.name)}]` : prop.contract.select === undefined ? inputSource(prop.name) : `(${inputNames.get(prop.name)}.html && rest[${quote(BINDING_INPUTS_PROP)}] !== undefined && Object.hasOwn(rest[${quote(BINDING_INPUTS_PROP)}] as object, ${quote(prop.name)}) ? htmlPropValue(${inputNames.get(prop.name)}.raw, ${propTypeSource(prop, true)}${structuredReader(prop.name)}) : ${inputNames.get(prop.name)}.html ? ${literalInputName}(${quote(prop.name)}, ${inputSource(prop.name)}, ${selectorSource(prop.contract.select.from)}) : ${inputSource(prop.name)})`}`).join(", ")}${selectors.filter((name) => definition.contract.props[name] === undefined).map((name) => `, ${objectKey(name)}: ${code.get(name)}`).join("")} }));`,
+      `let propInputValues = $derived.by(() => ({ ...checkedProps, ${target.props.map(prop => `${objectKey(prop.name)}: ${validityInputSource(prop)}`).join(", ")}${selectors.filter((name) => definition.contract.props[name] === undefined).map((name) => `, ${objectKey(name)}: ${code.get(name)}`).join("")} }));`,
+      `const ${validityOwner} = {};`,
       "$effect(() => {",
       "  const element = rootElement;",
       "  if (element === undefined) return;",
-      "  return mountPropValidity(element, { contract: propValidityContract, values: untrack(() => propInputValues) });",
+      `  return mountSveltePropValidity(element, ${validityOwner}, { contract: propValidityContract, values: untrack(() => propInputValues) });`,
       "});",
       "$effect(() => {",
-      "  if (rootElement !== undefined) updatePropValidity(rootElement, { contract: propValidityContract, values: propInputValues });",
+      `  if (rootElement !== undefined) updateSveltePropValidity(rootElement, ${validityOwner}, { contract: propValidityContract, values: propInputValues });`,
       "});",
     ] : []),
     ...contexts.flatMap((declaration) => {

@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Expose initial selected-prop validity on Svelte delegated roots and keep later rejected writes from invalidating the accepted value.
+
 - Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
 
 - Preserve the direction of text selections made before live or compiled native hydration.

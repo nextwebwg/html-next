@@ -8,6 +8,66 @@ export function sveltePropsArtifact(version: string): GeneratedArtifact {
 interface BoundInput { readonly value: unknown; readonly raw: unknown; readonly html: boolean }
 interface ParentInput { readonly value: unknown; readonly attribute: string | undefined }
 
+/** The first rejected status input is still the invocation's initial raw value. */
+export function selectedStatusValidity() {
+  let initial: { value: unknown } | undefined;
+  return (input: InputSnapshot | undefined, supplied: boolean, accepted: () => unknown, otherwise: () => unknown): unknown => {
+    if (input === undefined) initial = undefined;
+    if (!input?.status.ready) return otherwise();
+    if (supplied) return accepted();
+    initial ??= { value: input.value };
+    return initial.value;
+  };
+}
+
+// Several delegated stages can validate the same native root. Share its validity API and
+// listeners, and combine each stage's current errors without replacing another stage's input.
+const svelteRootValidity = new WeakMap<Element, { owners: Map<object, PropValidity>; dispose: () => void }>();
+const serverAriaOwner = "data-hn-prop-invalid";
+
+function reflectSvelteRootValidity(element: Element, owners: ReadonlyMap<object, PropValidity>): void {
+  const state = validityStates.get(element)!;
+  const errors = [...owners.values()].flatMap(validity => validity.errors);
+  state.validity = { valid: errors.length === 0, errors };
+  reflectValidity(element, state);
+}
+
+export function mountSveltePropValidity(element: Element, owner: object, binding: PropValidityBinding): () => void {
+  let root = svelteRootValidity.get(element);
+  if (root === undefined) {
+    if (element.hasAttribute(serverAriaOwner)) {
+      element.removeAttribute(serverAriaOwner);
+      if (element.getAttribute("aria-invalid") === "true") ariaMirrors.add(element);
+    }
+    root = { owners: new Map(), dispose: mountPropValidity(element, binding) };
+    svelteRootValidity.set(element, root);
+    root.owners.set(owner, validityStates.get(element)!.validity);
+  } else {
+    root.owners.set(owner, propValidity(binding));
+    reflectSvelteRootValidity(element, root.owners);
+  }
+  const { owners, dispose } = root;
+  return () => {
+    owners.delete(owner);
+    if (owners.size > 0) reflectSvelteRootValidity(element, owners);
+    else { dispose(); svelteRootValidity.delete(element); }
+  };
+}
+
+export function updateSveltePropValidity(element: Element, owner: object, binding: PropValidityBinding): void {
+  const root = svelteRootValidity.get(element);
+  if (root === undefined || !root.owners.has(owner)) return;
+  root.owners.set(owner, propValidity(binding));
+  reflectSvelteRootValidity(element, root.owners);
+}
+
+/** Seed validity markup for a selected status input, preserving an authored ARIA value. */
+export function serverSelectedValidity(attrs: Record<string, unknown>, binding: PropValidityBinding | undefined): Record<string, unknown> {
+  if (binding === undefined || propValidity(binding).valid) return attrs;
+  return attrs["aria-invalid"] != null ? { ...attrs, "data-invalid": "" }
+    : { ...attrs, "data-invalid": "", "aria-invalid": "true", [serverAriaOwner]: "" };
+}
+
 /** The invocation is HTML until an accepted parent write replaces its input handle. */
 export function retainedBindingInput(initialize: (value: unknown) => void, fallback: unknown, structured?: (value: unknown) => unknown):
   (read: (() => ParentInput | symbol) | undefined, initial: () => BoundInput, type: Parameters<typeof acceptsBindingDestination>[1]) => BoundInput {

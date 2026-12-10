@@ -16,7 +16,7 @@ import { assertPixelsEqual, launchParityBrowser } from "../../html-next/tests/pi
 import { convertComponents } from "../src/index.js";
 import { orderedPresetForwardingCase, typedPresetForwardingCase } from "./fixtures/svelte-preset-forwarding.js";
 import { scopedPresetCase } from "./fixtures/svelte-preset-scoped.js";
-import { selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
+import { coldSelectedPresetCase, selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
 import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const enabled = process.env.HTMLNEXT_TARGET_TEST === "1";
@@ -790,7 +790,7 @@ const regressions: readonly ConverterCase[] = [
   },
 ];
 const successful: readonly ConverterCase[] = [
-  ...shared, acceptedChildLineageCase, multiHopAcceptedChildLineageCase, orderedPresetForwardingCase, typedPresetForwardingCase, scopedPresetCase, selectedPresetCase, ...regressions,
+  ...shared, acceptedChildLineageCase, multiHopAcceptedChildLineageCase, orderedPresetForwardingCase, typedPresetForwardingCase, scopedPresetCase, selectedPresetCase, coldSelectedPresetCase, ...regressions,
 ];
 
 type HtmlNode = {
