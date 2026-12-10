@@ -6,6 +6,8 @@
 
 - Prepare Vue accepted presets from synchronous prop seeds and structured initial state, keeping the accepted value in the mounted preset's own state.
 
+- Preserve a forwarded Svelte value attribute when a native component root switches from an output back to a textarea.
+
 - Expose initial selected-prop validity on Svelte delegated roots and keep later rejected writes from invalidating the accepted value.
 
 - Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
