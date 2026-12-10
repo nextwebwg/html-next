@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import "@formatjs/intl-durationformat/polyfill.js";
 
 import { JSDOM } from "jsdom";
 import { afterEach, beforeAll, describe, it, vi } from "vitest";
 
 import { renderComponents } from "../src/server.js";
+import type { ComponentHost } from "../src/runtime.js";
 import { parseComponent, parseComponentResource } from "../src/source-parser.js";
 import { acceptedChildLineageCase, multiHopAcceptedChildLineageCase } from "./fixtures/accepted-child-lineage.js";
 import { presetPreviewDefinitions } from "./fixtures/preset-preview-dependencies.js";
@@ -12,7 +14,7 @@ import { cases, compiledFixtures, definitions } from "./hydration-fixtures.js";
 
 interface Bundle {
   readonly factories: Readonly<Record<string, (options: object, html: undefined, root?: Element) => Element>>;
-  getComponentHost(element: Element, tag?: string): { state: Record<string, unknown>; refs: Record<string, unknown> } | undefined;
+  getComponentHost(element: Element, tag?: string): Pick<ComponentHost, "state" | "refs" | "props"> | undefined;
   inspectInstance(element: Element): unknown;
   registerComponentDefinitions(definitions: readonly unknown[]): void;
   lowerDocument(): number;
@@ -157,6 +159,65 @@ describe("compiled hydration of Node output", () => {
       }
       vi.unstubAllGlobals();
     }
+  });
+
+  it("checks accepted preset values against the late forwarded selector", async () => {
+    const file = new URL("./fixtures/accepted-selected-forwarding.html", import.meta.url);
+    const definitions = parseComponentResource(readFileSync(file, "utf8"), file.pathname).definitions;
+    const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "./live.ts";', definitions);
+    const initial = await renderComponents("<x-page></x-page>", { definitions });
+    const accepted = await renderComponents("<x-page></x-page>", { definitions, state: { '[component~="x-page"]': { step: 1 } } });
+    const read = (container: ParentNode) => ["#count", "#list span", "#delegate strong", "#list em", "#delegate em"]
+      .map(selector => container.querySelector(selector)?.textContent);
+    const texts = (kind: string, value: string | number) => ["1", `${kind}:${value}`, `${kind}:${value}`, `Borrowed ${value}`, `Owned ${value}`];
+    assert.deepEqual(read(new JSDOM(accepted.html).window.document), texts("number", 7));
+    const warn = vi.spyOn(console, "warn");
+    for (const hydrate of [false, true]) {
+      const { document, runtime } = await page(hydrate ? initial.html : "<x-page></x-page>", bundle);
+      const compiled = document.querySelector("#compiled")!;
+      const live = document.querySelector("#live")!;
+      const inputs = [compiled, live].map(container => container.querySelector("input"));
+      if (hydrate) for (const input of inputs) input!.value = "Before hydration";
+      const root = runtime.factories["x-page"]!({}, undefined, hydrate ? compiled.firstElementChild! : undefined);
+      if (!hydrate) compiled.replaceChildren(root);
+      runtime.registerComponentDefinitions(definitions);
+      runtime.lowerDocument();
+      await flush();
+      for (const [index, container] of [compiled, live].entries()) {
+        const input = container.querySelector("input")!;
+        const row = container.querySelector("#list > p")!;
+        const delegate = container.querySelector("#delegate")!;
+        const list = runtime.getComponentHost(container.querySelector("section")!, "x-list")!;
+        const prop = runtime.getComponentHost(delegate, "x-column")!.props.value!;
+        const currentEntry = () => (list.state.columns as readonly object[])[0];
+        const entry = currentEntry();
+        assert.ok(entry);
+        assert.deepEqual(read(container), texts("text", "seed"));
+        if (hydrate) {
+          assert.equal(input, inputs[index]);
+          assert.equal(input.value, "Before hydration");
+        }
+        input.value = "Edited";
+        for (const action of ["accept", "reject"]) {
+          container.querySelector<HTMLButtonElement>(`#${action}`)!.click();
+          await flush();
+          assert.deepEqual(read(container), texts("number", 7), `${container.id} ${hydrate} ${action}`);
+          assert.equal(prop.value, 7);
+          assert.equal(prop.inputValue, 7);
+          assert.equal(prop.validity.valid, true);
+          assert.equal(delegate.getAttribute("aria-invalid"), null);
+          assert.equal(delegate.getAttribute("data-x-column-prop-value"), "7");
+          assert.equal(currentEntry(), entry);
+          assert.equal(container.querySelector("#list > p"), row);
+          assert.equal(container.querySelector("#delegate"), delegate);
+          assert.equal(delegate.querySelector("input"), input);
+          assert.equal(container.querySelectorAll("input").length, 1);
+          assert.equal(input.value, "Edited");
+        }
+      }
+      vi.unstubAllGlobals();
+    }
+    assert.deepEqual(warn.mock.calls, []);
   });
 
   it.each([acceptedChildLineageCase, multiHopAcceptedChildLineageCase])("$name in native, live and hydrated output", async ({ source, expect }) => {

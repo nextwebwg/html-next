@@ -242,6 +242,8 @@ const inProjection = (block: Block | undefined): boolean =>
  */
 interface Invocation {
   readonly ordered: boolean;
+  /** Dependent props must see the effective selector after the ordered attribute replay. */
+  readonly selected: readonly string[];
   readonly names: readonly (readonly [string, string])[];
   readonly site: number;
   readonly factory: string;
@@ -1356,7 +1358,12 @@ class Planner {
     }
     const accepts = (block.projection === true ? path.length === 1 : block.listing === true && path.length <= 1) ? this.accepts(node) : [];
     block.invocations.push({
-      site, ordered: forwards, names: Object.keys(contract.props).flatMap(name => [[name, name], [kebabCase(name), name]] as const), factory: `create${contract.name}`, html, attributes, props, projection, root: path.length === 0 && block.parent === undefined, controls, content,
+      site, ordered: forwards,
+      selected: node.attributes.some(attribute => attribute.kind === "forward") ? Object.keys(contract.props).filter(name => {
+        const selector = contract.props[name]!.select?.from;
+        return selector !== undefined && contract.props[selector] !== undefined;
+      }) : [],
+      names: Object.keys(contract.props).flatMap(name => [[name, name], [kebabCase(name), name]] as const), factory: `create${contract.name}`, html, attributes, props, projection, root: path.length === 0 && block.parent === undefined, controls, content,
       ...(accepts.length === 0 ? {} : { accepted: componentLineage(node.name, (tag) => this.invocations.get(tag)?.definition)
         .find((tag) => accepts.includes(tag)) ?? node.name }),
       events: (node.events ?? []).map((event) => ({ site, name: event.name, handler: this.handler(event.handler).name, modifiers: event.modifiers })),
@@ -2168,10 +2175,14 @@ export function emitBlocks(
       lines.push(`  if (${guard(mask)}) {`);
       if (reset && mask === NESTED && group === groups[0]!.bindings) lines.push("    r.w = 0;");
       const shared = new Map<string, string>();
+      const selections = new Set(group.flatMap(binding => binding.receiver !== undefined &&
+        block.invocations[binding.receiver]!.selected.length > 0 ? [binding.receiver] : []));
+      const defer = (receiver: number | undefined): string => receiver !== undefined && selections.has(receiver) ? `, selected${receiver}` : "";
+      for (const receiver of selections) lines.push(`    const selected${receiver} = [];`);
       for (const binding of group) if (binding.kind === "forward") {
         const index = block.bindings.indexOf(binding);
         lines.push(binding.receiver === undefined ? `    resetForwardedAttributes(${field(block, binding.site)}, attributes, r.v${index});`
-          : `    resetForwardedInvocationAttributes(r.h${binding.receiver}, attributes, r.v${index});`);
+          : `    resetForwardedInvocationAttributes(r.h${binding.receiver}, attributes, r.v${index}${defer(binding.receiver)});`);
       }
       for (const binding of group) {
         const index = block.bindings.indexOf(binding);
@@ -2179,7 +2190,7 @@ export function emitBlocks(
         const site = field(block, binding.site);
         if (binding.kind === "forward") {
           const forward = binding.receiver === undefined ? `forwardAttributes(${site}` : `forwardInvocationAttributes(r.h${binding.receiver}`;
-          lines.push(`    ${last} = ${forward}, attributes);`);
+          lines.push(`    ${last} = ${forward}, attributes${defer(binding.receiver)});`);
           continue;
         }
         const output = `s${index}`;
@@ -2232,11 +2243,14 @@ export function emitBlocks(
         if (fails) lines.push(`    if (${value} !== NONCONFORMING) {`);
         const start = lines.length;
         switch (binding.kind) {
-          case "prop":
-            lines.push(binding.prop!.input
-              ? `    bindInput(r.h${binding.receiver}, ${JSON.stringify(binding.prop!.name)}, r.t${binding.receiver}_${binding.prop!.index});`
-              : `    bindProp(r.h${binding.receiver}, ${JSON.stringify(binding.prop!.name)}, ${value});`);
+          case "prop": {
+            const receiver = binding.receiver!;
+            const prop = binding.prop!;
+            const write = prop.input ? `bindInput(r.h${receiver}, ${JSON.stringify(prop.name)}, r.t${receiver}_${prop.index})`
+              : `bindProp(r.h${receiver}, ${JSON.stringify(prop.name)}, ${value})`;
+            lines.push(block.invocations[receiver]!.selected.includes(prop.name) ? `    selected${receiver}.push(() => ${write});` : `    ${write};`);
             break;
+          }
           case "attribute":
           case "url": {
             // A bound style attribute would drop the transition's own properties, written once.
@@ -2246,7 +2260,7 @@ export function emitBlocks(
               : binding.name === "style" && transitioned(block, binding.site) ? `writeTransitionStyle(${site}, `
               : `writeAttribute(${site}, ${JSON.stringify(binding.name)}, `;
             lines.push(`    const ${output} = toAttribute(${value}, ${JSON.stringify(binding.name)});`,
-              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${write}${last} = ${output});`);
+              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${write}${last} = ${output}${defer(binding.receiver)});`);
             break;
           }
           case "value":
@@ -2266,11 +2280,11 @@ export function emitBlocks(
             break;
           case "style":
             lines.push(`    const ${output} = toText(${value});`,
-              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${binding.receiver === undefined ? `${site}.style.setProperty(${JSON.stringify(binding.name)}, ${last} = ${output})` : `writeInvocationModifier(r.h${binding.receiver}, "style", ${JSON.stringify(binding.name)}, ${last} = ${output})`};`);
+              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${binding.receiver === undefined ? `${site}.style.setProperty(${JSON.stringify(binding.name)}, ${last} = ${output})` : `writeInvocationModifier(r.h${binding.receiver}, "style", ${JSON.stringify(binding.name)}, ${last} = ${output}${defer(binding.receiver)})`};`);
             break;
           case "class":
             lines.push(`    const ${output} = ${binding.expression.boolean ? value : `truthy(${value})`};`,
-              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${binding.receiver === undefined ? `${site}.classList.toggle(${JSON.stringify(binding.name)}, ${last} = ${output})` : `writeInvocationModifier(r.h${binding.receiver}, "class", ${JSON.stringify(binding.name)}, ${last} = ${output})`};`);
+              `    ${binding.ordered ? "" : `if (${output} !== ${last}) `}${binding.receiver === undefined ? `${site}.classList.toggle(${JSON.stringify(binding.name)}, ${last} = ${output})` : `writeInvocationModifier(r.h${binding.receiver}, "class", ${JSON.stringify(binding.name)}, ${last} = ${output}${defer(binding.receiver)})`};`);
             break;
         }
         if (fails) {
@@ -2278,6 +2292,7 @@ export function emitBlocks(
           lines.push("    }");
         }
       }
+      for (const receiver of selections) lines.push(`    for (const write of selected${receiver}) write();`);
       lines.push("  }");
     }
     // Regions place their content in authored order, including the slots nested in each body.

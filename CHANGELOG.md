@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Check dependent prop bindings against the effective forwarded selector in live, server-rendered and compiled native components.
+
 - Resolve React and Preact accepted presets from synchronous prop seeds and structured initial state before the receiver renders.
 
 - Prepare Vue accepted presets from synchronous prop seeds and structured initial state, keeping the accepted value in the mounted preset's own state.
