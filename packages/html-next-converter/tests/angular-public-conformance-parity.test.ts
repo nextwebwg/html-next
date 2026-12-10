@@ -84,6 +84,12 @@ async function capturePixels(page: Page): Promise<Buffer> {
   return page.screenshot({ animations: "disabled" });
 }
 
+async function assertForwardedInputValidity(page: Page): Promise<void> {
+  const read = () => Array.from(document.querySelectorAll<HTMLElement & { validity?: ValidityState }>("strong"),
+    node => node.validity?.badInput);
+  assert.deepEqual(await page.evaluate(read), [true, false, false], "only the rejected raw forwarded input reports badInput");
+}
+
 describe.skipIf(!enabled)("public Angular converter shared conformance parity", () => {
   let directory = "";
   let liveBundle = "";
@@ -203,6 +209,7 @@ export const render = () => renderApplication(context => bootstrapApplication(Ap
               }, program);
               const hydratedResult = await hydrated.evaluate((script) => Function(script)(), program);
               assert.deepEqual(withoutStylingMarkers(hydratedResult, tag), withoutStylingMarkers(liveResult, tag), "public Angular hydrated behavior differs");
+              if (testCase === forwardedPresetStateCase) await Promise.all([live, react, hydrated].map(assertForwardedInputValidity));
               await assertPixelsEqual(hydrated, await capturePixels(hydrated), await capturePixels(live), "public Angular hydrated pixels differ", live);
               for (const step of testCase.expect.after ?? []) {
                 await Promise.all([live, react, hydrated].map((page) => page.evaluate((action) => Function(action)(), step.action)));
@@ -211,6 +218,7 @@ export const render = () => renderApplication(context => bootstrapApplication(Ap
                 assert.deepEqual(liveAfter, step.result, "live runtime changed after interaction");
                 assert.deepEqual(withoutStylingMarkers(reactAfter, tag), withoutStylingMarkers(liveAfter, tag), "Angular browser behavior differs after interaction");
                 assert.deepEqual(withoutStylingMarkers(hydratedAfter, tag), withoutStylingMarkers(liveAfter, tag), "Angular hydrated behavior differs after interaction");
+                if (testCase === forwardedPresetStateCase) await Promise.all([live, react, hydrated].map(assertForwardedInputValidity));
                 await assertPixelsEqual(react, await capturePixels(react), await capturePixels(live), "Angular pixels differ after interaction", live);
                 await assertPixelsEqual(hydrated, await capturePixels(hydrated), await capturePixels(live), "Angular hydrated pixels differ after interaction", live);
               }
