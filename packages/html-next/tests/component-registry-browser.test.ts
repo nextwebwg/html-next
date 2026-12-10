@@ -352,9 +352,9 @@ describe.skipIf(!enabled)("componentRegistry across bundles", () => {
               observeDocument();
               const source = ${JSON.stringify(delegatedReplacement)};
               const carrier = (html) => {
-                const fragment = document.createElement("template");
-                fragment.innerHTML = html;
-                return fragment.content.firstElementChild;
+                const container = document.createElement("div");
+                container.innerHTML = html;
+                return container.firstElementChild;
               };
               for (const definition of [source.control, source.before, source.outer, source.page]) registry.define(carrier(definition));
               return probe(registry, getComponentHost, () => {
