@@ -52,6 +52,10 @@ describe.skipIf(process.env.HTMLNEXT_BROWSER_TEST !== "1")("Node render to brows
             input.value = "Edited";
             input.focus();
             input.setSelectionRange(1, 4, "backward");
+            const focusEvents: string[] = [];
+            for (const event of ["blur", "focusout", "focus", "focusin"]) {
+              input.addEventListener(event, () => focusEvents.push(event));
+            }
 
             if (mode === "compiled") {
               (window as any).HtmlCompiled.factories["x-keyed-list"]({}, undefined, root);
@@ -68,6 +72,7 @@ describe.skipIf(process.env.HTMLNEXT_BROWSER_TEST !== "1")("Node render to brows
               value: input.value,
               defaultValue: input.defaultValue,
               selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+              focusEvents: [...focusEvents],
             };
             form.reset();
             return { ...adopted, resetValue: input.value };
@@ -75,7 +80,7 @@ describe.skipIf(process.env.HTMLNEXT_BROWSER_TEST !== "1")("Node render to brows
           assert.deepEqual(errors, []);
           assert.deepEqual(state, {
             retained: true, focused: true, value: "Edited", defaultValue: "Authored",
-            selection: [1, 4, "backward"], resetValue: "Authored",
+            selection: [1, 4, "backward"], focusEvents: [], resetValue: "Authored",
           });
         } finally { await browser.close(); }
       });

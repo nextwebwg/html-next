@@ -2124,17 +2124,26 @@ function renderEachRegion(
         const blockContext = ownedContext(rowContext, owned);
         const adopted = adopting[adoptionIndex++];
         const existing = adopted === undefined ? [] : rangeNodes(adopted[0], adopted[1]).slice(1, -1);
-        const rendered = materialize(node.kind === "slot"
+        const nodes = node.kind === "slot"
           ? renderSlot(body as SlotNode, local, document, blockContext)
           : nativePlan !== undefined && adopted === undefined
             ? instantiateNativeTemplate(nativePlan, body as ElementNode, local, document, passThrough, blockContext)
-            : renderInstance(body as ElementNode, local, document, passThrough, blockContext, adopted?.[0].nextSibling ?? undefined), document);
-        // What the row did not adopt is stale, as an adopted region's is.
-        for (const stale of existing) if (!rendered.includes(stale)) stale.parentNode?.removeChild(stale);
+            : renderInstance(body as ElementNode, local, document, passThrough, blockContext, adopted?.[0].nextSibling ?? undefined);
         const blockStart = adopted?.[0] ?? document.createComment("html-next:item-start");
         const blockEnd = adopted?.[1] ?? document.createComment("html-next:item-end");
+        // Detaching a matching server row into a fragment would drop focus inside it.
+        let sibling = blockStart.nextSibling;
+        const inPlace = adopted !== undefined && nodes.every((child) => {
+          if (child !== sibling) return false;
+          sibling = child.nextSibling;
+          return true;
+        }) && sibling === blockEnd;
+        const rendered = inPlace ? nodes : materialize(nodes, document);
+        // What the row did not adopt is stale, as an adopted region's is.
+        for (const stale of existing) if (!rendered.includes(stale)) stale.parentNode?.removeChild(stale);
         if (slotted) markRegionContent(start, rendered);
-        end.before(blockStart, ...rendered, blockEnd);
+        if (adopted === undefined) end.before(blockStart, ...rendered, blockEnd);
+        else if (!inPlace) blockEnd.before(...rendered);
         block = {
           start: blockStart,
           end: blockEnd,
