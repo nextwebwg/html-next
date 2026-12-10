@@ -129,7 +129,13 @@ function refElement(ref: any): Element {
 
 /** The root ref as an element: a delegating component's root ref holds the invoked component. */
 function rootElement<T extends Element>(root: Readable<T | null>): Readable<T | null> {
-  return { get value() { return refElement(root.value) as T | null; } };
+  return {
+    get value() {
+      const value = root.value;
+      // A single-item loop used to snapshot a root binding gives Vue an array ref.
+      return (refElement(Array.isArray(value) ? value[0] : value) ?? null) as T | null;
+    },
+  };
 }
 
 ${NATIVE_CONNECTION_SOURCE}/**
@@ -816,7 +822,45 @@ interface PresetProjection {
   readonly props: Record<string, unknown>;
   readonly slots: Slots;
 }
-type Preset = (given: Record<string, unknown>, slots: Slots) => PresetProjection;
+export type PresetScope = Map<string, Ref<Ref<unknown> | undefined>>;
+type PresetScopes = Map<string, PresetScope>;
+type Preset = (given: Record<string, unknown>, slots: Slots, prepare: (tag: string) => PresetScope) => PresetProjection;
+const PRESET_SCOPES = Symbol("html-next:preset-scopes");
+
+/** Reads the seed until the SFC has set up its own local ref. */
+export function presetValue(scope: PresetScope, name: string, seed: unknown): unknown {
+  let state = scope.get(name);
+  if (state === undefined) scope.set(name, state = shallowRef<Ref<unknown>>());
+  return state.value === undefined ? seed : state.value.value;
+}
+
+export function usePresetScope(tag: string): PresetScope | undefined {
+  const scopes = inject<(() => PresetScopes) | undefined>(PRESET_SCOPES, undefined)?.();
+  const scope = scopes?.get(tag);
+  if (scope !== undefined) {
+    const descendants = new Map(scopes);
+    descendants.delete(tag);
+    provide(PRESET_SCOPES, () => descendants);
+  }
+  return scope;
+}
+
+/** The actual SFC owns the ref, including teardown and a fresh value on remount. */
+export function bindPresetState(scope: PresetScope | undefined, name: string, local: Ref<unknown>): void {
+  const state = scope?.get(name);
+  if (state === undefined) return;
+  state.value = local;
+  onBeforeUnmount(() => { if (state.value === local) state.value = undefined; });
+}
+
+// A render-only provider scopes the seeds to the original invocation without adding element wrappers or props.
+const PreparedPreset = /* @__PURE__ */ defineComponent({
+  props: { node: { type: Object as PropType<VNode>, required: true }, scopes: { type: Object as PropType<PresetScopes>, required: true } },
+  setup(props) {
+    provide(PRESET_SCOPES, () => props.scopes);
+    return () => props.node;
+  },
+});
 /**
  * An \`as\` list entry's child: its latest vnode and resolved props, which outlet places each plain slot,
  * and a version that tells the other outlets when that outlet goes.
@@ -829,6 +873,7 @@ interface ChildRecord {
   root?: Readable<Element | null>;
   node: VNode; props: Record<string, unknown>; entry: object; read(): VNode;
   presetSlots?: Slots | undefined;
+  presetScopes?: PresetScopes | undefined;
   /** A wrapped child's place in the list. */
   at?: number;
 }
@@ -854,7 +899,9 @@ const givenProps = (node: VNode): Record<string, unknown> => {
   for (const key in node.props) given[camelize(key)] = node.props[key];
   return given;
 };
-function acceptedVNode(node: VNode, kinds: ReadonlyMap<unknown, ChildKind>): { kind: ChildKind; props: Record<string, unknown>; slots?: Slots } | undefined {
+function acceptedVNode(node: VNode, kinds: ReadonlyMap<unknown, ChildKind>, existing?: PresetScopes): {
+  kind: ChildKind; props: Record<string, unknown>; slots?: Slots; scopes?: PresetScopes;
+} | undefined {
   const direct = kinds.get(node.type);
   if (direct !== undefined) return { kind: direct, props: givenProps(node) };
   let preset = (node.type as { htmlNextPreset?: Preset }).htmlNextPreset;
@@ -862,15 +909,21 @@ function acceptedVNode(node: VNode, kinds: ReadonlyMap<unknown, ChildKind>): { k
   let type: unknown = node.type;
   let props = givenProps(node);
   let slots = (node.children as Slots | null) ?? {};
+  const scopes = existing ?? new Map();
+  const prepare = (tag: string): PresetScope => {
+    let scope = scopes.get(tag);
+    if (scope === undefined) scopes.set(tag, scope = new Map());
+    return scope;
+  };
   const visited = new Set<unknown>();
   while (preset !== undefined && !visited.has(type)) {
     visited.add(type);
-    const step = preset(props, slots);
+    const step = preset(props, slots, prepare);
     type = step.component;
     props = step.props;
     slots = step.slots;
     const kind = kinds.get(type);
-    if (kind !== undefined) return { kind, props, slots };
+    if (kind !== undefined) return scopes.size === 0 ? { kind, props, slots } : { kind, props, slots, scopes };
     preset = (type as { htmlNextPreset?: Preset } | undefined)?.htmlNextPreset;
   }
   return undefined;
@@ -948,7 +1001,10 @@ export function useChildList<List>(
     const entries: object[] = [];
     const omitted = new Set<VNode>();
     const projected = (nodes: readonly VNode[]): VNode[] => nodes.filter(node => !omitted.has(node)).map(node => {
-      if (node.type !== Fragment) return node;
+      if (node.type !== Fragment) {
+        const scopes = vnodeRecords.get(node)?.presetScopes;
+        return scopes === undefined ? node : h(PreparedPreset, { key: node.key ?? undefined, node, scopes });
+      }
       const copy = cloneVNode(node);
       copy.children = projected(slotContent(node.children));
       (copy as VNode & { dynamicChildren: VNode[] | null }).dynamicChildren = null; copy.patchFlag = -2;
@@ -959,15 +1015,17 @@ export function useChildList<List>(
       if (!isVNode(child)) return;
       const node = child as VNode;
       const at = path + "/" + (node.key == null ? index : "~" + id(node.key));
-      const accepted = typeof node.type === "object" || typeof node.type === "function" ? acceptedVNode(node, kinds) : undefined;
+      let record = records.get(at);
+      if (record?.node.type !== node.type) record = undefined;
+      const accepted = typeof node.type === "object" || typeof node.type === "function" ? acceptedVNode(node, kinds, record?.presetScopes) : undefined;
       if (accepted !== undefined) {
-        const { kind, props, slots } = accepted;
-        let record = records.get(at);
-        if (record === undefined || record.tag !== kind[1] || record.node.type !== node.type) record = newRecord(kind, node);
+        const { kind, props, slots, scopes } = accepted;
+        if (record === undefined || record.tag !== kind[1]) record = newRecord(kind, node);
         record.node = node;
         vnodeRecords.set(node, record); if (node.props !== null) vnodeRecords.set(node.props, record);
         record.props = kind[2](props);
         record.presetSlots = slots;
+        record.presetScopes = scopes;
         next.set(at, record);
         entries.push(record.entry);
       } else if (node.type === Comment) {
@@ -1062,7 +1120,7 @@ const outletChild = (instance: ComponentInternalInstance): ComponentInternalInst
   for (let up = instance.parent; up !== null; up = up.parent) {
     const type: unknown = up.type;
     if (type === ChildNodes) break;
-    if (type !== KeyedBoundary && type !== PlainPlacement) top = up;
+    if (type !== KeyedBoundary && type !== PlainPlacement && type !== PreparedPreset) top = up;
   }
   return top;
 };
