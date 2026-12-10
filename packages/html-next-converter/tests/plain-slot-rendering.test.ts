@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { it } from "vitest";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { plainSlotExpected } from "../../html-next/tests/fixtures/plain-slot-ownership.js";
 import { borrowedChildAuthor, borrowedChildSource } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
+import { presetPreviewDefinitions } from "../../html-next/tests/fixtures/preset-preview-dependencies.js";
 import { plainSlotRendering } from "./fixtures/plain-slot-rendering.js";
 
 type Node = DefaultTreeAdapterMap["node"];
@@ -53,7 +55,37 @@ for (const target of ["react", "preact"] as const) for (const consumer of ["auth
       assert.deepEqual(all.filter(({ tagName }) => tagName === "strong").map(text), ["4"]);
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
+
+  it(`${target} ${consumer} resolves a preset with unrelated local state before rendering`, async () => {
+    const { directory, html } = await plainSlotRendering(target, (entry) => `
+      import { XPage, XList, XPreset } from ${JSON.stringify(entry)};
+      function App() { return ${consumer === "authored" ? "<XPage />" : '<XList><XPreset label="resolved" /></XList>'}; }
+    `, { "preview.html": presetPreviewDefinitions(false) });
+    try {
+      const all = elements(parseFragment(html));
+      const selected = consumer === "authored" ? ["direct", "resolvedPreset detail", "conditional"] : ["resolvedPreset detail"];
+      assert.deepEqual(all.filter(({ tagName }) => tagName === "li").map(text), selected);
+      assert.deepEqual(all.filter(({ tagName }) => tagName === "strong").map(text),
+        consumer === "authored" ? ["direct", "resolved", "conditional"] : ["resolved"]);
+      assert.equal(all.filter(({ tagName }) => tagName === "input").length, 1);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
 }
+
+for (const target of ["react", "preact"] as const) it(`${target} leaves conditional state reads in the mounted preset`, async () => {
+  const { directory, entry, html } = await plainSlotRendering(target, (path) => `
+    import { XPage } from ${JSON.stringify(path)};
+    function App() { return <XPage />; }
+  `, { "preview.html": presetPreviewDefinitions(true) });
+  try {
+    const preset = await readFile(join(dirname(entry), "XPreset.tsx"), "utf8");
+    const mark = preset.slice(preset.indexOf("XPreset.htmlNextChild ="));
+    assert.match(mark, /"x-preset", "x-column"/);
+    assert.doesNotMatch(mark, /\bdelegate:/);
+    const all = elements(parseFragment(html));
+    assert.ok(all.some((node) => node.tagName === "strong" && text(node).includes("state-selected")));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 for (const target of ["react", "preact"] as const) it(`${target} server output shares plain nodes and repeats lazy templates`, async () => {
   const { directory, html } = await plainSlotRendering(target);

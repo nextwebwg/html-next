@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, it, vi } from "vitest";
 import { renderComponents } from "../src/server.js";
 import { parseComponent, parseComponentResource } from "../src/source-parser.js";
 import { borrowedChildAuthor, borrowedChildSource } from "./fixtures/accepted-child-lineage.js";
+import { presetPreviewDefinitions } from "./fixtures/preset-preview-dependencies.js";
 import { cases, compiledFixtures, definitions } from "./hydration-fixtures.js";
 
 interface Bundle {
@@ -56,6 +57,58 @@ afterEach(() => {
 });
 
 describe("compiled hydration of Node output", () => {
+  it.each([false, true])("keeps preset entry and projection through input changes (reads local state: %s)", async (readsLocalState) => {
+    const components = parseComponentResource(presetPreviewDefinitions(readsLocalState), "preset-preview.html").definitions;
+    const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "@nextwebwg/html-next/runtime";', components);
+    const rendered = await renderComponents("<x-page></x-page>", { definitions: components });
+    const initial = readsLocalState ? "state-selected" : "resolved";
+    for (const hydrate of [false, true]) {
+      const { document, runtime } = await page(hydrate ? rendered.html : "<x-page></x-page>", bundle);
+      const compiled = document.querySelector("#compiled")!;
+      const live = document.querySelector("#live")!;
+      if (hydrate) for (const container of [compiled, live]) {
+        assert.equal(container.querySelectorAll("li")[1]!.textContent, `${initial}Preset detail`);
+        assert.equal(container.querySelector("em")!.closest("li"), container.querySelectorAll("li")[1]);
+        assert.equal(container.querySelector("input")!.closest("strong")!.textContent, initial);
+      }
+      const root = runtime.factories["x-page"]!({}, undefined, hydrate ? compiled.firstElementChild! : undefined);
+      if (!hydrate) compiled.replaceChildren(root);
+      runtime.registerComponentDefinitions(components);
+      runtime.lowerDocument();
+      await flush();
+      for (const container of [compiled, live]) {
+        const item = container.querySelectorAll("li")[1]!;
+        const input = container.querySelector("input")!;
+        const delegate = input.closest("strong")!;
+        const table = runtime.getComponentHost(container.querySelector("section")!, "x-list");
+        const child = runtime.getComponentHost(delegate, "x-preset");
+        const entry = () => (table?.state.columns as { field: string }[] | undefined)?.[1];
+        const original = entry();
+        assert.ok(original);
+        assert.equal(original.field, initial);
+        assert.equal(delegate.textContent, initial);
+        assert.equal(item.textContent, `${initial}Preset detail`);
+        assert.equal(container.querySelector("em")!.closest("li"), item);
+        input.value = "Edited";
+        container.querySelector("button")!.click();
+        await flush();
+        assert.equal(entry(), original);
+        assert.equal(original.field, readsLocalState ? "state-selected" : "changed");
+        assert.ok(child);
+        child.state.local = true;
+        await flush();
+        assert.equal(entry(), original);
+        assert.equal(original.field, "changed");
+        assert.equal(container.querySelectorAll("li")[1], item);
+        assert.equal(item.textContent, "changedPreset detail");
+        assert.equal(container.querySelector("input"), input);
+        assert.equal(delegate.textContent, "changed");
+        assert.equal(input.value, "Edited");
+      }
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resolves preset child props and projects the delegate's slots in fresh and hydrated output", async () => {
     const components = parseComponentResource(`${borrowedChildSource}\n${borrowedChildAuthor}`, "accepted-child-lineage.html").definitions;
     const bundle = await compiledFixtures("esm", 'export { getComponentHost, registerComponentDefinitions, lowerDocument } from "@nextwebwg/html-next/runtime";', components);

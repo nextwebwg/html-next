@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Keep React and Preact presets in accepted child lists when their delegation is independent of local state.
+
 - Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.
 
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
