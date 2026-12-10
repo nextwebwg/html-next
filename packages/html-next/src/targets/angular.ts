@@ -693,7 +693,11 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
       delegatedTemplates.push(`<ng-template #${reference}${carrier === undefined ? " hnNextPlain" : ""}${locals.map(({ id, name }) => ` let-${id}="${name}"`).join("")}>${renderChildren(carrier?.children ?? nodes, scoped, projection.parent)}</ng-template>`);
     }
   };
-  const compose = (current: ComponentDefinition, supplied?: ReadonlyMap<string, string>, projection?: Projection, suppliedStatuses?: ReadonlyMap<string, string>, invocation?: { readonly attributes: string; readonly html: boolean }): string => {
+  const compose = (current: ComponentDefinition, supplied?: ReadonlyMap<string, string>, projection?: Projection, suppliedStatuses?: ReadonlyMap<string, string>, invocation?: {
+    readonly attributes: string;
+    readonly html: boolean;
+    readonly beforeForwarding: ReadonlyMap<string, string>;
+  }): string => {
     chain.push(current);
 
     const source = current.controller === undefined && current.module === undefined ? undefined : field();
@@ -741,9 +745,18 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
       const ownStatus = `(this.${id}() !== undefined ? READY_INPUT : ${source === undefined ? "" : `this.${source}()[${quote(name)}]?.status ?? `}${initial === "undefined" ? "UNRESOLVED_INPUT" : "READY_INPUT"})`;
       const status = inheritedStatus === undefined ? ownStatus : `(${inheritedStatus} ?? ${ownStatus})`;
       const candidate = `this.${id}() !== undefined ? this.${id}() : ${source === undefined ? initial : `this.${source}()[${quote(name)}] === undefined ? ${initial} : this.${source}()[${quote(name)}]!.value`}`;
-      const incoming = `(${candidate}) ?? ${initial === "undefined" ? "null" : initial}`;
+      const defaultValue = initial === "undefined" ? "null" : initial;
+      const incoming = `(${candidate}) ?? ${defaultValue}`;
       inputs.set(name, incoming);
-      const checkedIncoming = invocation?.html !== true ? incoming : `invocationInput(${invocation.attributes}, ${quote(name)}, ${incoming})`;
+      let checkedIncoming = incoming;
+      if (invocation?.html === true) {
+        const previous = invocation.beforeForwarding.get(name);
+        // Keep the raw final input for validity. A rejected HTML write leaves the earlier typed write active.
+        const forwarded = `invocationInput(${invocation.attributes}, ${quote(name)}, null)`;
+        const rejected = `forwarded !== null && !checkPropInput(forwarded, ${sourceValue(normalizeType(prop.type))}, false).ok`;
+        checkedIncoming = previous === undefined ? `invocationInput(${invocation.attributes}, ${quote(name)}, ${incoming})`
+          : `((forwarded: unknown) => ${rejected} ? ((${previous}) ?? ${defaultValue}) : (forwarded ?? ${incoming}))(${forwarded})`;
+      }
       fields.push(`readonly ${checked} = computed<${valueType}>(() => ${status}.ready ? checkedInput<${type}>(${checkedIncoming}, ${runtimeSource}, ${prop.required}, ${quote(name)}, this.${accepted}) as ${valueType} : ${prop.required ? `(this.${accepted}[${quote(name)}] ?? ${initial === "undefined" ? "null" : initial})` : initial === "undefined" ? "null" : initial} as ${valueType});`);
       statuses.set(name, status);
       contexts.set(`${current.contract.tag}:${name}`, `this.${checked}`);
@@ -914,13 +927,19 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
       if (root.ref !== undefined) ref(root.ref, true, current.contract.tag);
       const childProps = new Map<string, string>();
       const childStatuses = new Map<string, string>();
+      const authoredProps = new Map<string, string>();
+      const beforeForwarding = new Map<string, string>();
       const parts: string[] = [];
       const componentStyle = root.attributes.some(attribute => attribute.kind === "attribute" && attribute.target === "style");
       const htmlInputs = (componentStyle || root.attributes.some(attribute => attribute.kind === "forward")) && Object.keys(child.contract.props).length > 0 ? invocationSchema(child.contract.props) : undefined;
       if (htmlInputs !== undefined) { helpers.add("html-inputs"); helpers.add("state"); }
       for (const attribute of root.attributes) {
         if (componentStyle && isStyleWrite(attribute)) continue;
-        if (attribute.kind === "forward") { parts.push(`...${htmlInputs === undefined ? names.attributes : `htmlAttributeInputs(${names.attributes}, ${htmlInputs})`}`); continue; }
+        if (attribute.kind === "forward") {
+          parts.push(`...${htmlInputs === undefined ? names.attributes : `htmlAttributeInputs(${names.attributes}, ${htmlInputs})`}`);
+          for (const [name, read] of authoredProps) beforeForwarding.set(name, read);
+          continue;
+        }
         if (attribute.kind !== "literal" && attribute.kind !== "attribute") continue;
         if (attribute.kind === "literal" && root.attributes.some(binding => binding.kind === "attribute" && binding.target === undefined && binding.name === attribute.name)) continue;
         if (attribute.kind === "attribute" && attribute.target !== undefined) continue;
@@ -929,6 +948,7 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
         const parsed = attribute.kind !== "literal" || contract === undefined ? undefined : parseTypedValue(attribute.value, contract.type, "$", "html");
         const read = attribute.kind === "literal" ? parsed?.ok ? sourceValue(parsed.value) : quote(attribute.value)
           : inputName === undefined ? lowering.attribute(attribute.expressionPlan!.ast, names, attribute.name) : value(attribute.expressionPlan, names);
+        if (inputName !== undefined && contract?.select === undefined) authoredProps.set(inputName, read);
         parts.push(`${propertyKey(inputName ?? attribute.name)}: ${read}`);
       }
       if (componentStyle) {
@@ -945,7 +965,9 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
         const key = kebabCase(name);
         childProps.set(name, `this.${invocation}()[${quote(key)}] ?? this.${invocation}()[${quote(name)}]`);
       }
-      const markup = compose(child, childProps, { nodes: root.children, names, ...(projection === undefined ? {} : { parent: projection }) }, childStatuses, { attributes: `this.${invocation}()`, html: htmlInputs !== undefined });
+      const markup = compose(child, childProps, { nodes: root.children, names, ...(projection === undefined ? {} : { parent: projection }) }, childStatuses, {
+        attributes: `this.${invocation}()`, html: htmlInputs !== undefined, beforeForwarding,
+      });
       const outer = { ...root, attributes: root.attributes.filter(attribute => attribute.kind === "property"), events: [], ref: undefined } as unknown as ElementNode;
       bindings(outer, names, true);
       reflect();
