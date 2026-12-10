@@ -129,7 +129,13 @@ function refElement(ref: any): Element {
 
 /** The root ref as an element: a delegating component's root ref holds the invoked component. */
 function rootElement<T extends Element>(root: Readable<T | null>): Readable<T | null> {
-  return { get value() { return refElement(root.value) as T | null; } };
+  return {
+    get value() {
+      const value = root.value;
+      // A single-item loop used to snapshot a root binding gives Vue an array ref.
+      return (refElement(Array.isArray(value) ? value[0] : value) ?? null) as T | null;
+    },
+  };
 }
 
 ${NATIVE_CONNECTION_SOURCE}/**

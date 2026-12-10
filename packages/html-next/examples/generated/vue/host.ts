@@ -647,7 +647,9 @@ function refElement(ref: any): Element {
 function rootElement<T extends Element>(root: Readable<T | null>): Readable<T | null> {
   return {
     get value() {
-      return refElement(root.value) as T | null
+      const value = root.value
+      // A single-item loop used to snapshot a root binding gives Vue an array ref.
+      return (refElement(Array.isArray(value) ? value[0] : value) ?? null) as T | null
     },
   }
 }

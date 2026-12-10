@@ -129,6 +129,7 @@ const mount = document.querySelector("#mount");
         try {
           for (const authored of [true, false]) for (const hydrate of [true, false]) {
             const page = await browser.newPage();
+            page.setDefaultTimeout(5_000);
             const problems: string[] = [];
             page.on("pageerror", error => problems.push(error.message));
             page.on("console", message => {
@@ -167,9 +168,10 @@ const mount = document.querySelector("#mount");
               assert.equal(await page.evaluate("window.presetDisconnections[0] === window.firstPreset && !window.originalInput.isConnected"), true);
 
               await page.getByRole("button", { name: "Toggle" }).click();
-              await page.waitForFunction(`window.presetConnections.length === ${count + 1} && document.querySelectorAll('li')[1]?.textContent === 'state-selectedInitial'`);
+              await page.waitForFunction(`window.presetConnections.length === ${count + 1} && window.listHost.state.columns[1]?.field === 'state-selected'`);
               assert.equal(await field.inputValue(), "Preset default");
-              assert.equal(await page.evaluate("window.listHost.state.columns[1] !== window.originalEntry"), true);
+              assert.equal(await page.locator("li em, strong em").count(), count);
+              assert.equal(await page.evaluate("window.listHost.state.columns[1] !== window.originalEntry && window.presetConnections.at(-1).state.local === false"), true);
               assert.deepEqual(problems, []);
             } finally { await page.close(); }
           }
