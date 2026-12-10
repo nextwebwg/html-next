@@ -477,9 +477,36 @@ const noSubscribe = (): (() => void) => () => {};
 /** An accepting component's lists: by \`as\` name, the slot it reads and the tags that slot accepts. */
 type ChildListSlots = Readonly<Record<string, readonly [string, readonly string[]]>>;
 /** A converted component's static mark: its tag, then its root component's tags for a preset, and its declared props' defaults. */
-type ChildMark = { readonly tags: readonly string[]; readonly props: Readonly<Record<string, unknown>> };
+type ChildMark = {
+  readonly tags: readonly string[];
+  readonly props: Readonly<Record<string, unknown>>;
+  readonly read?: (given: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
+  readonly delegate?: (given: Readonly<Record<string, unknown>>, props: Readonly<Record<string, unknown>>) => {
+    readonly mark: ChildMark; readonly given: Readonly<Record<string, unknown>>;
+  };
+};
 const markedProps = (mark: ChildMark, given: Readonly<Record<string, unknown>>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(mark.props).map(([prop, absent]) => [prop, given[prop] ?? absent]));
+
+function childSlots(given: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
+  const slots = given.slots as Readonly<Record<string, unknown>> | undefined;
+  return given.children === undefined ? slots : { ...slots, "": given.children };
+}
+
+/** Resolve a generated invocation's lineage without rendering its component or running its hooks. */
+export function describeChild(key: string, mark: ChildMark, given: Readonly<Record<string, unknown>>, accepts: readonly string[], missing: ChildDescriptor[] = []): ChildDescriptor[] {
+  const seen = new Set<ChildMark>();
+  while (!seen.has(mark)) {
+    seen.add(mark);
+    const tag = mark.tags[0]!;
+    const props = mark.read?.(given) ?? markedProps(mark, given);
+    if (accepts.includes(tag)) return [{ key, tag, props, slots: childSlots(given) }];
+    const next = mark.delegate?.(given, props);
+    if (next === undefined) break;
+    ({ mark, given } = next);
+  }
+  return missing;
+}
 
 /**
  * A component's \`as\` lists, by name, with each entry keeping its identity by key, and each accepting
@@ -567,8 +594,8 @@ function withMounted(direct: object[], last: readonly object[] | undefined, moun
 /**
  * The descriptors a slot's own content gives, as a compiled consumer's would: one per accepted element
  * in content order, through arrays and fragments, keyed by its place and React key, with its declared
- * props resolved and its \`slots\`. Plain elements, text and presets are left out with a warning, and a
- * preset's root does not join the list. Any other component is the consumer's to render, and what it
+ * props resolved and its \`slots\`. Plain elements and text are left out with a warning.
+ * Any other component is the consumer's to render, and what it
  * renders joins through \`useChildEntry\`. The content returns with each accepted element given its
  * entry's key, so it finds its entry when it renders.
  */
@@ -590,13 +617,15 @@ function childDescriptors(content: ReactNode, tag: string, slot: string, accepts
       return Array.isArray(children) ? React.cloneElement(node, {}, ...children) : React.cloneElement(node, {}, children);
     }
     const mark = (node.type as unknown as { readonly htmlNextChild?: ChildMark }).htmlNextChild;
-    if (mark !== undefined && accepts.includes(mark.tags[0]!)) {
-      descriptors?.push({ key, tag: mark.tags[0]!, props: markedProps(mark, node.props), slots: node.props.slots as Readonly<Record<string, unknown>> | undefined });
-      return descriptors === undefined ? node : React.cloneElement(node, { htmlNextEntry: key });
-    }
     const preset = mark?.tags.find((candidate) => accepts.includes(candidate));
-    if (preset !== undefined) {
-      leftOut(mark!.tags[0]!, "\`<" + mark!.tags[0]! + ">\` is a preset of \`" + preset + "\`, which " + named + " accepts; a preset among accepted children is not supported yet, so it is left out.");
+    if (mark !== undefined && preset !== undefined) {
+      if (descriptors === undefined) return node;
+      const entry = describeChild(key, mark, node.props, accepts);
+      if (entry.length > 0) {
+        descriptors.push(...entry);
+        return React.cloneElement(node, { htmlNextEntry: key });
+      }
+      leftOut(mark.tags[0]!, "\`<" + mark.tags[0]! + ">\` is a preset of \`" + preset + "\` whose delegation cannot be read before rendering; its root is left out of the list.");
       return React.createElement(ChildEntries, { key: node.key, value: undefined }, markProjected(node));
     }
     if (typeof node.type === "string") {
@@ -625,7 +654,9 @@ export function useChildEntry(given: unknown, mark: ChildMark, props: Readonly<R
   let entry = typeof given === "string" ? nearest?.entries.get(given) : undefined;
   let owner: ChildOwner | undefined;
   let name: string | undefined;
-  if (entry !== undefined) {
+  if (entry !== undefined && childLinks.get(entry)!.tag !== tag) {
+    entry = undefined;
+  } else if (entry !== undefined) {
     if (nearest!.open) {
       name = (given as string).slice(0, (given as string).indexOf(":"));
       nearest!.at[name] = nearest!.lists![name]!.indexOf(entry) + 1;

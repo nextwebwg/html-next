@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.
+
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.
