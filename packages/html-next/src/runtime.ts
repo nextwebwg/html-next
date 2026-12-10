@@ -2356,7 +2356,10 @@ function claimInvocationBindings(element: Element, component: RuntimeInstance): 
 }
 
 /** A forwarded or literal HTML input still passes through the receiving component's prop contract. */
-function writeInvocationAttribute(element: Element, invocation: InvocationBinding | undefined, name: string, value: string | null): void {
+function writeInvocationAttribute(
+  element: Element, invocation: InvocationBinding | undefined, name: string, value: string | null,
+  order?: (contract: ComponentContract, prop: string, write: () => void) => void,
+): void {
   const target = valueTarget(element, invocation);
   const previous = target.getAttribute(name);
   setAttribute(target, name, value);
@@ -2365,14 +2368,18 @@ function writeInvocationAttribute(element: Element, invocation: InvocationBindin
   const definition = child?.definition ?? registryFor(element.ownerDocument).definitions.get(invocation.tag)?.definition;
   const propName = definition === undefined ? undefined : propAttributeNames(definition, false)[asciiLowerCase(name)];
   if (propName !== undefined) {
-    invocation.inputs.delete(propName);
-    if (child !== undefined) {
-      const prop = definition!.contract.props[propName]!;
-      const selected = selectedPropType(definition!.contract, prop, { [prop.select?.from ?? propName]: untracked(() => child.scope.get(prop.select?.from ?? propName)) });
+    const contract = definition!.contract;
+    const write = (): void => {
+      invocation.inputs.delete(propName);
+      if (child === undefined) return;
+      const prop = contract.props[propName]!;
+      const selected = selectedPropType(contract, prop, { [prop.select?.from ?? propName]: untracked(() => child.scope.get(prop.select?.from ?? propName)) });
       const parsed = invocationValue(prop, value, "html", value !== null, selected);
       if (parsed !== undefined) applyComponentProps(child, { [propName]: parsed });
       child.propInputs[propName]!.set({ value, source: "html", present: value !== null, provided: value !== null });
-    }
+    };
+    if (child !== undefined && order !== undefined) order(contract, propName, write);
+    else write();
   } else if (previous !== target.getAttribute(name)) notifyAttributeInputs(invocation.attributes);
 }
 
@@ -2394,13 +2401,27 @@ function bindElementAttributes(
   }
   const runs: Array<() => void | (() => void)> = [];
   const resets: Array<() => void> = [];
+  const replay = forwarded && invocation !== undefined ? { selections: [] as Array<() => void>, written: new Set<string>() } : undefined;
+  const order = replay === undefined ? undefined : (contract: ComponentContract, name: string, write: () => void): void => {
+    const selector = contract.props[name]?.select?.from;
+    if (selector !== undefined && contract.props[selector] !== undefined) replay.selections.push(write);
+    else { replay.written.add(name); write(); }
+  };
+  const writeAttribute = (name: string, value: string | null): void =>
+    writeInvocationAttribute(element, invocation, name, value, order);
   const rootOutputs = ordered && node === context.rootNode ? new Map<string, string | null>() : undefined;
   let generation = 0;
   const group = ordered ? new ReactiveEffect(scope.scheduler, () => {
     context.attributeInputs?.revision?.get();
     generation += 1;
-    for (const reset of resets) reset();
-    for (const run of runs) run();
+    try {
+      for (const reset of resets) reset();
+      for (const run of runs) run();
+      // Forwarding has now written the effective selectors. Apply dependent writes in source order.
+      if (replay !== undefined) for (const write of replay.selections) write();
+    } finally {
+      if (replay !== undefined) { replay.selections.length = 0; replay.written.clear(); }
+    }
     if (rootOutputs !== undefined) {
       rootOutputs.clear();
       for (const attribute of node.attributes) {
@@ -2428,17 +2449,17 @@ function bindElementAttributes(
       let previous = new Set<string>();
       resets.push(() => {
         const current = new Set(context.attributeInputs === undefined ? [] : remainingAttributes(context.attributeInputs, context.definition).map(attribute => attribute.name));
-        for (const name of previous) if (!current.has(name)) writeInvocationAttribute(element, invocation, name, null);
+        for (const name of previous) if (!current.has(name)) writeAttribute(name, null);
       });
       own(() => {
         const given = context.attributeInputs === undefined ? [] : remainingAttributes(context.attributeInputs, context.definition);
         const current = new Set(given.map(attribute => attribute.name));
-        for (const attribute of given) writeInvocationAttribute(element, invocation, attribute.name, attribute.value);
+        for (const attribute of given) writeAttribute(attribute.name, attribute.value);
         previous = current;
       });
     } else if (attribute.kind === "literal" && ordered) {
       if (node.attributes.some(binding => binding.kind === "attribute" && binding.target === undefined && binding.name === attribute.name)) continue;
-      own(() => writeInvocationAttribute(element, invocation, attribute.name, attribute.value));
+      own(() => writeAttribute(attribute.name, attribute.value));
     } else if (attribute.kind === "attribute") {
       const selection = invocation === undefined && attribute.target === "class" &&
         scope.parent === context.selection?.scope ? context.selection : undefined;
@@ -2462,13 +2483,16 @@ function bindElementAttributes(
         const inputStatus = evaluated?.status ?? (propName === undefined ? undefined
           : expression.ast.kind === "id" ? scope.inputStatus(expression.ast.name) : READY_INPUT);
         if (propName !== undefined && inputStatus !== undefined && !inputStatus.ready) {
-          invocation!.inputs.set(propName, { status: inputStatus });
-          if (child !== undefined) {
+          const write = (): void => {
+            invocation!.inputs.set(propName, { status: inputStatus });
+            if (child === undefined) return;
             if (child.inputRevisions?.has(propName)) child.inputRevisions.set(propName, child.inputRevisions.get(propName)! + 1);
             const previous = untracked(() => child.propInputs[propName]!.get());
             child.propInputs[propName]!.set({ ...previous, provided: true });
             child.scope.setInputStatus(propName, inputStatus);
-          }
+          };
+          if (child !== undefined && order !== undefined) order(definition!.contract, propName, write);
+          else write();
           return;
         }
         let value: Value | typeof NONCONFORMING;
@@ -2501,16 +2525,24 @@ function bindElementAttributes(
         if (propName !== undefined) {
           const contract = definition!.contract;
           const prop = contract.props[propName]!;
-          const selected = prop.select === undefined ? prop.type : child === undefined ? undefined
-            : selectedPropType(contract, prop, { [prop.select.from]: child.scope.get(prop.select.from) });
-          // Optional props accept explicitly available null. A missing parent's placeholder
-          // remains unavailable and took the status-only path above, preserving this distinction.
-          if (!(value === null && (prop.default !== undefined || inputStatus?.ready && !prop.required)) && !conformsAtDestination(value, selected)) return;
-          if (inputStatus !== undefined) invocation!.inputs.set(propName, { value, status: inputStatus });
           if (child !== undefined) {
-            applyComponentProps(child, { [propName]: value }, inputStatus === undefined ? undefined : { [propName]: inputStatus });
+            const write = (): void => {
+              const selector = prop.select?.from;
+              // The ordered replay already observes the invocation's writes. Its own intermediate
+              // selector values must not schedule another replay.
+              const selected = selector === undefined ? prop.type : selectedPropType(contract, prop, {
+                [selector]: replay?.written.has(selector) === true ? untracked(() => child.scope.get(selector)) : child.scope.get(selector),
+              });
+              if (!(value === null && (prop.default !== undefined || inputStatus?.ready && !prop.required)) && !conformsAtDestination(value, selected)) return;
+              if (inputStatus !== undefined) invocation!.inputs.set(propName, { value, status: inputStatus });
+              applyComponentProps(child, { [propName]: value }, inputStatus === undefined ? undefined : { [propName]: inputStatus });
+            };
+            if (order === undefined) write();
+            else order(contract, propName, write);
             return;
           }
+          if (!conformsAtDestination(value, prop.select === undefined ? prop.type : undefined)) return;
+          if (inputStatus !== undefined) invocation!.inputs.set(propName, { value, status: inputStatus });
           // A server-rendered root carries its serialized props; they replay when it is adopted.
           if (element.localName !== node.name) return;
         }
@@ -2533,7 +2565,7 @@ function bindElementAttributes(
         else if (attribute.target === "style") (target as HTMLElement).style.setProperty(attribute.name, output as string);
         else setAttribute(target, attribute.name, output as string | null);
         if (invocation !== undefined && before !== target.getAttribute(attribute.target ?? attribute.name)) {
-          if (attribute.target !== undefined) writeInvocationAttribute(element, invocation, attribute.target, target.getAttribute(attribute.target));
+          if (attribute.target !== undefined) writeAttribute(attribute.target, target.getAttribute(attribute.target));
           notifyAttributeInputs(invocation.attributes);
         }
       });

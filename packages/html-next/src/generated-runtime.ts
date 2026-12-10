@@ -2918,12 +2918,16 @@ export function setInvocationAttributes(element: Element, attributes: Readonly<R
 }
 
 /** Update the receiving component's attribute inputs; authored destinations own the DOM writes. */
-export function writeInvocationAttribute(child: GeneratedInstance, name: string, value: string | null): void {
+export function writeInvocationAttribute(child: GeneratedInstance, name: string, value: string | null, selections?: Array<() => void>): void {
   const record = child.B;
   const propName = record === undefined ? undefined : Object.keys(record.D.props).find(prop => kebabCase(prop) === name);
   if (record !== undefined && propName !== undefined) {
     const prop = record.D.props[propName]!;
     const from = prop.select?.from;
+    if (selections !== undefined && from !== undefined && record.D.props[from] !== undefined) {
+      selections.push(() => writeInvocationAttribute(child, name, value));
+      return;
+    }
     const checks = chosen(record.D.props, prop, from === undefined ? {} : { [from]: record.v[record.n.length + Object.keys(record.D.props).indexOf(from)] });
     const accepted = taken(checks, value, "html", prop.default);
     if (accepted !== undefined) record.u!({ [propName]: accepted });
@@ -2939,10 +2943,15 @@ export function writeInvocationAttribute(child: GeneratedInstance, name: string,
 const invocationAttributeProbes = /* @__PURE__ */ new WeakMap<GeneratedInstance, HTMLElement>();
 
 /** A keyed class/style input composes on the logical invocation before its destination renders. */
-export function writeInvocationModifier(child: GeneratedInstance, target: "class" | "style", name: string, value: string | boolean): void {
+export function writeInvocationModifier(child: GeneratedInstance, target: "class" | "style", name: string, value: string | boolean, selections?: Array<() => void>): void {
   const record = child.B;
   const prop = record === undefined ? undefined : Object.keys(record.D.props).find(prop => kebabCase(prop) === target);
   if (prop === undefined && child.F === undefined) return;
+  const from = prop === undefined ? undefined : record!.D.props[prop]?.select?.from;
+  if (selections !== undefined && from !== undefined && record!.D.props[from] !== undefined) {
+    selections.push(() => writeInvocationModifier(child, target, name, value));
+    return;
+  }
   const current = prop === undefined ? child.F!.values[target] : record!.v[record!.n.length + Object.keys(record!.D.props).indexOf(prop)];
   let probe = invocationAttributeProbes.get(child);
   if (probe === undefined) { probe = document.createElement("i"); invocationAttributeProbes.set(child, probe); }
@@ -2959,8 +2968,8 @@ function forwardedAttributeText(name: string, value: unknown): string | null {
   return text !== null && isUrlAttribute(name) && hasExecutableUrl(text) ? null : text;
 }
 
-export function resetForwardedInvocationAttributes(child: GeneratedInstance, inputs: Readonly<Record<string, unknown>>, previous?: readonly string[]): void {
-  for (const name of previous ?? []) if (forwardedAttributeText(name, inputs[name]) === null) writeInvocationAttribute(child, name, null);
+export function resetForwardedInvocationAttributes(child: GeneratedInstance, inputs: Readonly<Record<string, unknown>>, previous?: readonly string[], selections?: Array<() => void>): void {
+  for (const name of previous ?? []) if (forwardedAttributeText(name, inputs[name]) === null) writeInvocationAttribute(child, name, null, selections);
 }
 
 /** Remove keys that stopped being forwarded before replaying the destination's authored writes. */
@@ -2980,12 +2989,12 @@ export function forwardAttributes(element: Element, inputs: Readonly<Record<stri
   return names;
 }
 
-export function forwardInvocationAttributes(child: GeneratedInstance, inputs: Readonly<Record<string, unknown>>): string[] {
+export function forwardInvocationAttributes(child: GeneratedInstance, inputs: Readonly<Record<string, unknown>>, selections?: Array<() => void>): string[] {
   const names: string[] = [];
   for (const [name, value] of Object.entries(inputs)) {
     const text = forwardedAttributeText(name, value);
     if (text === null) continue;
-    names.push(name); writeInvocationAttribute(child, name, text);
+    names.push(name); writeInvocationAttribute(child, name, text, selections);
   }
   return names;
 }
