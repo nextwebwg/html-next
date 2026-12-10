@@ -2146,7 +2146,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       ...(stateWritesName === "" ? [] : [`    written: () => ${stateWritesName}.current.splice(0),`]),
       `    computed: { ${[
         ...computed.map((value) => `${propKey(value.name)}: () => ${controllerComputedNames.get(value.name)!}.get()`),
-        ...lists.map((list) => `${propKey(list.as)}: () => ${listNames.get(list.as)!}`),
+        ...lists.map((list) => `${propKey(list.as)}: () => htmlNextLists.read(${quote(list.as)})`),
         ...contexts.map((value) => `${propKey(value.as ?? value.name)}: () => (${contextEntries.get(value.as ?? value.name)!}.read === undefined ? ${valueNames.get(value.as ?? value.name)!} : ${contextEntries.get(value.as ?? value.name)!}.read!())`),
       ].join(", ")} },`,
       ...(computed.length + initializedStates.length + contexts.length === 0 ? [] : [`    availability: { ${[

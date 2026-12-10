@@ -44,21 +44,22 @@ for (const target of ["react", "preact"] as const) for (const mode of ["applicat
       const react = target === "react" ? "react" : "preact/compat";
       const jsx = target === "preact" ? { jsxImportSource: "preact" } : {};
       const view = `import { useState, useEffect, Suspense${target === "react" ? ", startTransition, use" : ""} } from "${react}";
+${target === "react" ? 'import { flushSync } from "react-dom";' : ""}
 import { XPage, XList, XPreset, XColumn } from ${components};
 export function App({ authored }) {
   const [kind, setKind] = useState("normal");
   const [label, setLabel] = useState("resolved");
   useEffect(() => {
     window.setKind = setKind;
-    ${target === "react" ? 'window.abandon = () => startTransition(() => setKind("pending"));' : ""}
+    ${target === "react" ? 'window.abandon = (next = "pending") => startTransition(() => setKind(next));\n    window.cancelPending = () => flushSync(() => setKind("normal"));' : ""}
   }, []);
   if (kind === "hidden") return null;
   if (authored && kind === "normal") return <XPage />;
   return <Suspense fallback={<p>Pending</p>}><main><button onClick={() => setLabel("changed")}>Change</button><XList>
     <XColumn field="direct" />
-    {kind === "removed" ? null : kind === "pending" ? <XPreset key="discarded" label="discarded" /> : <XPreset key="live" label={label} />}
+    {kind !== "removed" && <XPreset key={kind === "pending" ? "discarded" : "live"} label={kind.startsWith("pending") ? "discarded" : label} />}
     <XColumn field="conditional" />
-  </XList></main>${target === "react" ? '{kind === "pending" && <Pending />}' : ""}</Suspense>;
+  </XList></main>${target === "react" ? '{kind.startsWith("pending") && <Pending />}' : ""}</Suspense>;
 }
 ${target === "react" ? 'const never = new Promise(() => {});\nfunction Pending() { window.attempts++; use(never); return null; }' : ""}`;
       const shared: BuildOptions = { bundle: true, jsx: "automatic", ...jsx, loader: { ".css": "empty" }, nodePaths: [nodeModules] };
@@ -112,13 +113,14 @@ export function server(authored) { return renderToString(<App authored={authored
               assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry &&
                 window.originalEntry.field === 'changed' && window.originalRoot.textContent === 'changed' &&
                 window.originalInput === document.querySelector('strong input') && window.originalInput.value === 'edited'`), true);
-              if (!authored && target === "react") {
-                await page.evaluate(`window.abandon()`);
-                await page.waitForFunction(`window.attempts > 0`);
+              if (!authored && target === "react") for (const pending of ["pending", "pending-props"]) {
+                const attempts = await page.evaluate(`window.attempts`);
+                await page.evaluate(`window.abandon(${JSON.stringify(pending)})`);
+                await page.waitForFunction(`window.attempts > ${attempts}`);
                 assert.equal(await item.textContent(), "changedPreset detail");
                 assert.equal(await page.evaluate(`window.presetConnections.length === 1 && window.presetDisconnections.length === 0`), true);
-                await page.evaluate(`window.setKind('normal')`);
-                assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry`), true);
+                assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry && window.originalEntry.field === 'changed'`), true);
+                await page.evaluate(`window.cancelPending()`);
               }
               await page.evaluate(`window.setKind(${JSON.stringify(authored ? "hidden" : "removed")})`);
               await page.waitForFunction(`window.presetDisconnections.length === 1 && !document.querySelector('strong input')`);
