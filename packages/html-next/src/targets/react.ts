@@ -1285,11 +1285,13 @@ function descriptorProps(node: ElementNode, declared: Readonly<Record<string, Pr
 }
 
 /** Build a preset invocation's input in the same write order as its rendered component. */
-function presetInputProps(node: ElementNode, declared: Readonly<Record<string, PropContract>>, scope: RenderScope, lowering: Lowering, forward?: string): string[] {
+function presetInputProps(node: ElementNode, declared: Readonly<Record<string, PropContract>>, scope: RenderScope, lowering: Lowering,
+  forward?: string, observed?: RenderScope): string[] {
   const attributes = node.attributes;
   const writes = forward !== undefined ? attributes : [...attributes.filter(({ kind }) => kind === "literal"), ...attributes.filter(({ kind }) => kind !== "literal")];
   const result: string[] = [];
   const fields = new Map<string, string>();
+  const inputs = new Map<string, string>();
   const flush = (spread: boolean): void => {
     if (fields.size === 0) return;
     const props = [...fields].map(([name, value]) => `${propKey(name)}: ${value}`);
@@ -1309,12 +1311,14 @@ function presetInputProps(node: ElementNode, declared: Readonly<Record<string, P
     if (attribute.kind === "attribute") {
       const ast = attribute.expressionPlan!.ast;
       fields.set(name, prop === undefined ? lowering.attribute(ast, scope, attribute.name) : lowering.value(ast, scope));
+      if (prop !== undefined && observed !== undefined) inputs.set(prop, `() => evaluateInput(() => ${lowering.value(ast, observed)})`);
     } else if (forward === undefined || !attributes.some((binding) => binding.kind === "attribute" && binding.target === undefined && binding.name === attribute.name)) {
       const value = prop === undefined ? attribute.value : invocationValue(declared[prop]!, attribute.value, "html", true);
       fields.set(name, value === undefined ? "undefined" : JSON.stringify(value));
     }
   }
   flush(false);
+  if (inputs.size > 0) result.push(`[BINDING_INPUTS_PROP]: { ${[...inputs].map(([name, value]) => `${propKey(name)}: ${value}`).join(", ")} }`);
   return result;
 }
 
@@ -1345,12 +1349,18 @@ function childDescriptors(
     const { flow, ...body } = child;
     const entry = (bodyScope: RenderScope, keySegments: readonly KeySegment[], keys: ReadonlyMap<readonly unknown[], string>): string => {
       if (body.name === "template") return spread(items(body.children, bodyScope, keySegments, keys, false));
-      const match = componentLineage(body.name, (tag) => state.componentGraph?.get(tag)).find((tag) => accepts.includes(tag));
+      const lineage = componentLineage(body.name, (tag) => state.componentGraph?.get(tag));
+      const match = lineage.find((tag) => accepts.includes(tag));
       if (match === undefined) return leftOut(body.name, `${named} accepts ${listed(accepts)}; this \`<${body.name}>\` is left out.`);
       state.entrySites.set(child.attributes, keySegments);
       const declared = state.componentGraph?.get(body.name)?.contract.props ?? {};
       const isPreset = match !== body.name;
-      const props = isPreset ? presetInputProps(body, declared, bodyScope, lowering) : descriptorProps(body, declared, bodyScope, lowering);
+      const observesInputs = isPreset && body.attributes.some(attribute => attribute.kind === "attribute" && attribute.expressionPlan !== undefined) &&
+        lineage.slice(0, lineage.indexOf(match)).some(tag => state.componentGraph?.get(tag)?.declarations?.some(declaration =>
+          declaration.kind === "state" && declaration.initializer !== undefined));
+      if (observesInputs) { state.usesInputExpressions = true; state.usesInputStatus = true; }
+      const props = isPreset ? presetInputProps(body, declared, bodyScope, lowering, undefined, observesInputs ? state.observe(bodyScope) : undefined)
+        : descriptorProps(body, declared, bodyScope, lowering);
       const groups = allSlotGroups(body.children);
       const slots = groups.size === 0 ? [] : [`slots: ${slotsSource(body.name, groups, bodyScope)}`];
       const key = entryKeySource(keySegments, keys);
@@ -1587,20 +1597,25 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
   const stateSelected = target.props.some(({ contract }) =>
     contract.select !== undefined && !Object.hasOwn(definition.contract.props, contract.select.from));
   let prepareDelegate = "";
-  const seeds = !forwardChildEntry || delegate === undefined ? [] : states.flatMap((state) => {
-    const expression = state.expression?.ast;
-    return state.initializer === undefined && state.type === "boolean" && expression?.kind === "literal" &&
-      typeof expression.value === "boolean" && readsMountedScope(root, new Set([state.name]))
-      ? [{ name: state.name, value: expression.value }] : [];
-  });
+  const inputName = (path: string): string => path.split(".", 1)[0]!;
+  // Authored values are compiled literals. An initializer can also run here when it reads
+  // ordinary invocation props and leaves ownership of the seed with the real state cell.
+  const seeds = !forwardChildEntry || delegate === undefined ? [] : states.filter(state =>
+    readsMountedScope(root, new Set([state.name])) && (state.initializer === undefined
+      ? (state.expression?.dependencies.length ?? 0) === 0
+      : options.modulePreparation === undefined && state.initializer.dependencies.every(path => {
+        const prop = definition.contract.props[inputName(path)];
+        return Object.hasOwn(definition.contract.props, inputName(path)) && prop?.select === undefined;
+      })));
   let preparedStates: typeof seeds = [];
+  let preparedInputs: readonly string[] = [];
   const unavailable = new Set(mountedNames);
   for (const state of seeds) unavailable.delete(state.name);
   if (forwardChildEntry && delegate !== undefined && root.flow === undefined && lists.length === 0 && !stateSelected &&
     !readsMountedScope(root, unavailable) && root.children.every(canPrepareProjection)) {
     preparedStates = seeds;
     const previewScope = { ...scope, code: new Map(target.props.map((prop) => [prop.name, `previewProps[${quote(prop.name)}]`])) };
-    for (const state of preparedStates) previewScope.code.set(state.name, `__previewState[${quote(state.name)}]`);
+    for (const state of preparedStates) previewScope.code.set(state.name, `(__previewState[${quote(state.name)}] as ${stateType(state)})`);
     const forwards = root.attributes.some(({ kind }) => kind === "forward");
     const schema = forwards && Object.keys(delegate.contract.props).length > 0 ? invocationSchema(delegate.contract.props, reactAttribute) : undefined;
     const unclaimed = JSON.stringify(["children", "slots", "ref", "htmlNextEntry", "component", "data-component", ...target.props.map(({ name }) => name),
@@ -1615,9 +1630,36 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       given.push(`slots: ${invocationSlotsSource(delegate.contract.tag, groups, previewScope, lowering, imports, new Set(), attachments, previewState)}`);
       if (previewState.usesSlotPropChecks) renderState.usesSlotPropChecks = true;
     }
-    const seed = preparedStates.length === 0 ? "" : `, seed: { ${preparedStates.map(({ name, value }) => `${propKey(name)}: ${value}`).join(", ")} }`;
-    prepareDelegate = `${seed}, delegate: (props: Record<string, any>, previewProps: Record<string, any>${seed === "" ? "" : ", __previewState: Readonly<Record<string, boolean>>"}) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
+    preparedInputs = [...new Set(preparedStates.flatMap(state => state.initializer?.dependencies.map(inputName) ?? []))];
+    const preparedScope = inputScope({ ...scope, code: new Map(preparedInputs.map(name =>
+      [name, `seedInputs.read<${typeScript(types.get(name)!)}>(${quote(name)})`])) }, name =>
+      preparedInputs.includes(name) ? `seedInputs.status(${quote(name)})` : undefined);
+    const seedInputs = preparedInputs.length === 0 ? "" : `const seedInputs = new PropInputs({
+      names: ${JSON.stringify(preparedInputs)},
+      values: { ${preparedInputs.map(name => `${propKey(name)}: ${literalValueSource(definition.contract.props[name]!.default ?? null)}`).join(", ")} },
+      defaults: { ${preparedInputs.filter(name => "default" in definition.contract.props[name]!).map(name => `${propKey(name)}: ${literalValueSource(definition.contract.props[name]!.default)}`).join(", ")} },
+      check: (name, value) => { switch (name) {
+        ${preparedInputs.map(name => `case ${quote(name)}: return checkPropInput(value, ${JSON.stringify(normalizeType(definition.contract.props[name]!.type))}, false, ${!definition.contract.props[name]!.required});`).join(" ")}
+        default: return { ok: false };
+      } }, invalidate: () => {},
+    });
+    ${preparedInputs.map(name => `seedInputs.value(${quote(name)}, given[${quote(name)}], given[BINDING_INPUTS_PROP] as InputBindings | undefined);`).join("\n    ")}`;
+    const seedValues = preparedStates.map(state => {
+      if (state.initializer === undefined) {
+        const expression = state.expression === undefined ? "null" : lowering.value(state.expression.ast, uncheckedReferences(scope));
+        return `${propKey(state.name)}: ${expression}`;
+      }
+      const value = lowering.value(state.initializer.ast, preparedScope);
+      const type = declarationTypeNode(state.type, state.shape);
+      return `${propKey(state.name)}: (() => {
+        const { value, status } = evaluateInput(() => ${value});
+        if (status.ready && !status.stale && value !== undefined${type === undefined ? "" : ` && acceptsControllerWrite(value, ${JSON.stringify(type)}, [])`}) return copyStateSeed(value);
+      })()`;
+    });
+    const seed = preparedStates.length === 0 ? "" : `, seed: (${seedInputs === "" ? "" : "given: Record<string, unknown>"}) => { ${seedInputs} return { ${seedValues.join(", ")} }; }`;
+    prepareDelegate = `${seed}, delegate: (props: Record<string, any>, previewProps: Record<string, any>${seed === "" ? "" : ", __previewState: Readonly<Record<string, unknown>>"}) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
   }
+  const copyPresetState = preparedStates.some(state => state.type !== "boolean" || state.initializer !== undefined);
   const readChildProps = !markChild || target.props.length === 0 || stateSelected ? ""
     : `, read: (given: Readonly<Record<string, unknown>>) => {
       const resolved: Record<string, unknown> = {};
@@ -1686,7 +1728,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     `// Generated by HTML Next ${version} for React 19. Do not edit.`,
     'import React from "react";',
     'import type { ReactNode } from "react";',
-    ...(target.props.length === 0 && !checksControllerWrites && !renderState.usesInputStatus && computed.length === 0 && initializedStates.length === 0 && contexts.length === 0 ? [] : [`import { ${[
+    ...(target.props.length === 0 && !checksControllerWrites && !copyPresetState && !renderState.usesInputStatus && computed.length === 0 && initializedStates.length === 0 && contexts.length === 0 ? [] : [`import { ${[
       ...(target.props.length === 0 ? [] : ["checkedProp", "checkPropInput", "usePropInputs", "BINDING_INPUTS_PROP", "mountPropValidity", "updatePropValidity", "PropBoundary", ...(usesController ? ["propValidityState"] : []), ...(target.props.some((prop) => prop.contract.select !== undefined) ? ["selectedPropNode"] : [])]),
       ...(!renderState.usesInputStatus && computed.length === 0 && initializedStates.length === 0 && contexts.length === 0 ? [] : ["requireInputStatus", "READY_INPUT", "UNRESOLVED_INPUT"]),
       ...(initializedStates.length === 0 ? [] : ["useInitializedState"]),
@@ -1695,6 +1737,8 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       ...(!renderState.usesInputExpressions && initializedStates.length === 0 ? [] : ["evaluateInput"]),
       ...((computed.length > 0 || renderState.usesInputExpressions) && target.props.length === 0 ? ["BINDING_INPUTS_PROP"] : []),
       ...(checksControllerWrites || initializedStates.length > 0 ? ["acceptsControllerWrite"] : []),
+      ...(preparedInputs.length === 0 ? [] : ["PropInputs", "type InputBindings"]),
+      ...(copyPresetState ? ["copyStateSeed", "sameAcceptedValue"] : []),
     ].join(", ")} } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(!renderState.usesSlotPropChecks ? [] : [`import { ${SLOT_PROP_IMPORT} } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(!renderState.usesStyle ? [] : [STYLE_IMPORT]),
@@ -2175,7 +2219,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     }).join(", ")});`]),
     ...(!claimSlots ? [] : [`  const htmlNextSlots = useSlotClaims(${!acceptedBy ? "" : `useChildEntry(_htmlNextEntry, ${name}.htmlNextChild, props${providedContexts.size === 0 ? "" : `, (htmlNextContent: ReactNode) => ${provide("<>{htmlNextContent}</>")}`})`});`]),
     ...(preparedStates.length === 0 ? [] : [`  ${lowering.use("usePresetPreviewState")}(_htmlNextEntry, ${quote(definition.contract.tag)}, { ${preparedStates.map((state) =>
-      `${propKey(state.name)}: ${valueNames.get(state.name)!}`).join(", ")} });`]),
+      `${propKey(state.name)}: ${valueNames.get(state.name)!}`).join(", ")} }${copyPresetState ? ", copyStateSeed, sameAcceptedValue" : ""});`]),
     // Server rendering reads how many head-declaring components enclose each one from this context.
     `  return (${definition.head !== undefined ? `<HeadDepth value={headDepth}>${componentMarkup}</HeadDepth>` : componentMarkup});`,
     "}",

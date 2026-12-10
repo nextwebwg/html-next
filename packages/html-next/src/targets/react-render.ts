@@ -437,10 +437,11 @@ export function identityKey(value: unknown): string {
  * child's slot content and, once the child renders, its context providers.
  */
 type ResolvedChild = { readonly key: string; readonly tag: string; readonly props: Readonly<Record<string, unknown>>; readonly slots?: Readonly<Record<string, unknown>> };
-type PresetState = Readonly<Record<string, boolean>>;
+type PresetState = Readonly<Record<string, unknown>>;
+type SamePresetState = (previous: PresetState, next: PresetState) => boolean;
 const emptyPresetState: PresetState = Object.freeze({});
 type PresetSnapshots = ReadonlyMap<string, { readonly instance: object; readonly value: PresetState }>;
-type PublishPreset = (key: string, tag: string, instance: object, value?: PresetState) => void;
+type PublishPreset = (key: string, tag: string, instance: object, value?: PresetState, same?: SamePresetState) => void;
 type ChildDescriptor = ResolvedChild
   | { readonly key: string; readonly initial: ResolvedChild; readonly prepare: (snapshots: PresetSnapshots) => ResolvedChild | undefined }
   // Content the slot does not accept, which the parent warns about under its own file.
@@ -496,7 +497,7 @@ type ChildMark = {
   readonly tags: readonly string[];
   readonly props: Readonly<Record<string, unknown>>;
   readonly read?: (given: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
-  readonly seed?: PresetState;
+  readonly seed?: (given: Readonly<Record<string, unknown>>) => PresetState;
   readonly delegate?: (given: Readonly<Record<string, unknown>>, props: Readonly<Record<string, unknown>>, state: PresetState) => {
     readonly mark: ChildMark; readonly given: Readonly<Record<string, unknown>>;
   };
@@ -522,7 +523,7 @@ export function describeChild(key: string, mark: ChildMark, given: Readonly<Reco
       const props = mark.read?.(given) ?? markedProps(mark, given);
       if (accepts.includes(tag)) return { stateful, child: { key, tag, props, slots: childSlots(given) } };
       stateful ||= mark.seed !== undefined;
-      const next = mark.delegate?.(given, props, snapshots?.get(tag)?.value ?? mark.seed ?? emptyPresetState);
+      const next = mark.delegate?.(given, props, snapshots?.get(tag)?.value ?? mark.seed?.(given) ?? emptyPresetState);
       if (next === undefined) break;
       current = next;
     }
@@ -533,8 +534,9 @@ export function describeChild(key: string, mark: ChildMark, given: Readonly<Reco
     ? [{ key, initial: initial.child, prepare: (snapshots) => resolve(snapshots)?.child }] : [initial.child];
 }
 
-/** Publish only the real preset's committed values. An uncommitted render never registers state. */
-export function usePresetPreviewState(key: unknown, tag: string, value: PresetState): void {
+/** Publish only committed values. Copy structured state before exposing it to later controller writes. */
+export function usePresetPreviewState(key: unknown, tag: string, value: PresetState,
+  copy?: (value: PresetState) => PresetState, same?: SamePresetState): void {
   const owner = React.useContext(ChildEntries);
   const publish = typeof key === "string" && owner?.prepared.has(key) ? owner.publishPreset : undefined;
   const instance = React.useRef({}).current;
@@ -542,7 +544,9 @@ export function usePresetPreviewState(key: unknown, tag: string, value: PresetSt
     if (typeof key !== "string" || publish === undefined) return;
     return () => publish(key, tag, instance);
   }, [publish, key, tag]);
-  React.useLayoutEffect(() => { if (typeof key === "string") publish?.(key, tag, instance, value); });
+  React.useLayoutEffect(() => {
+    if (typeof key === "string" && publish !== undefined) publish(key, tag, instance, copy?.(value) ?? value, same);
+  });
 }
 
 /**
@@ -563,11 +567,11 @@ export function useChildLists(given: unknown, lists: ChildListSlots, tag: string
   const mounted = React.useRef(new Set<object>()).current;
   const committed = React.useRef<Readonly<Record<string, readonly object[]>>>({});
   const [presetSnapshots, setPresetSnapshots] = React.useState<ReadonlyMap<string, PresetSnapshots>>(() => new Map());
-  const publishPreset = React.useCallback<PublishPreset>((key, tag, instance, value) => {
+  const publishPreset = React.useCallback<PublishPreset>((key, tag, instance, value, same) => {
     setPresetSnapshots((previous) => {
       const old = previous.get(key)?.get(tag);
       if (value === undefined ? old?.instance !== instance
-        : old?.instance === instance && Object.keys(value).every((name) => value[name] === old.value[name])) return previous;
+        : old?.instance === instance && (same?.(old.value, value) ?? Object.keys(value).every((name) => Object.is(value[name], old.value[name])))) return previous;
       const next = new Map(previous);
       const snapshots = new Map(previous.get(key));
       if (value === undefined) snapshots.delete(tag);

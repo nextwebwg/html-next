@@ -8,14 +8,33 @@ import { build, type BuildOptions } from "esbuild";
 import { chromium, firefox, webkit } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
 
-import { presetPreviewDefinitions } from "../../html-next/tests/fixtures/preset-preview-dependencies.js";
+import { borrowedChildAuthor, borrowedChildSource } from "../../html-next/tests/fixtures/accepted-child-lineage.js";
 import { launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 import { convertComponents } from "../src/index.js";
 
-const source = presetPreviewDefinitions(true)
+const seeds = [
+  { name: "literal boolean", declaration: '<state name="local" type="boolean" value="false"></state>',
+    field: "$local ? $label : 'state-selected'", active: "$local", edit: "local = true",
+    first: "state-selected", after: "changed", remount: "state-selected" },
+  { name: "synchronous from", declaration: '<state name="prepared" type="string" from="$label"></state>',
+    field: "$prepared", active: "$prepared = 'Local'", edit: "prepared = 'Local'",
+    first: "resolved", after: "Local", remount: "changed" },
+  { name: "structured literal", declaration: `<state name="prepared" type="object({ label: string, offset: number })" value="{ label: 'resolved', offset: -1 }"></state>`,
+    field: "$prepared.label", active: "$prepared.label = 'Local'", edit: "prepared.label = 'Local'",
+    first: "resolved", after: "Local", remount: "resolved" },
+] as const;
+
+const source = (seed: (typeof seeds)[number]): string => borrowedChildSource
   .replace('<template component="x-preset">', '<template component="x-preset" controller="./preset.js">')
   .replace('<template component="x-list">', '<template component="x-list" controller="./list.js">')
-  .replace('<em slot="detail">Preset detail</em>', `<em slot="detail" from:title="$local ? 'Active' : 'Initial'">Preset detail</em>`);
+  .replace('<prop name="label" type="string">Label.</prop>', `<prop name="label" type="string">Label.</prop>${seed.declaration}`)
+  .replace('from:field="$label"', `from:field="${seed.field}"`)
+  .replace('<em slot="detail">Preset detail</em>', `<em slot="detail" from:title="${seed.active} ? 'Active' : 'Initial'">Preset detail</em>`)
+  + "\n" + borrowedChildAuthor
+    .replace('<state name="label"', '<state name="shown" type="boolean" value="true"></state><state name="label"')
+    .replace('</handler></defs>', '</handler><handler name="toggle"><set name="shown" expr:value="not $shown"></set></handler></defs>')
+    .replace('>Change</button>', '>Change</button><button type="button" on:click="toggle">Toggle</button>')
+    .replace('<x-preset from:label', '<x-preset $if="$shown" from:label');
 
 const presetController = `export default function (host) {
   const record = { host, root: host.root };
@@ -29,13 +48,13 @@ const listController = `export default function (host) {
 const nodeModules = fileURLToPath(new URL("../node_modules", import.meta.url));
 const require = createRequire(import.meta.url);
 
-for (const target of ["react", "preact"] as const) for (const mode of ["application", "library"] as const) {
-  describe.skipIf(process.env.HTMLNEXT_TARGET_TEST !== "1")(`${target} ${mode} seeded preset`, () => {
+for (const seed of seeds) for (const target of ["react", "preact"] as const) for (const mode of ["application", "library"] as const) {
+  describe.skipIf(process.env.HTMLNEXT_TARGET_TEST !== "1")(`${target} ${mode} seeded preset (${seed.name})`, () => {
     let directory = "", bundle = "";
     let server: (authored: boolean) => string;
     beforeAll(async () => {
       directory = await mkdtemp(join(tmpdir(), "html-next-preset-state-"));
-      await writeFile(join(directory, "case.html"), source);
+      await writeFile(join(directory, "case.html"), source(seed));
       await writeFile(join(directory, "preset.js"), presetController);
       await writeFile(join(directory, "list.js"), listController);
       const output = join(directory, "out");
@@ -55,7 +74,7 @@ export function App({ authored }) {
   }, []);
   if (kind === "hidden") return null;
   if (authored && kind === "normal") return <XPage />;
-  return <Suspense fallback={<p>Pending</p>}><main><button onClick={() => setLabel("changed")}>Change</button><XList>
+  return <Suspense fallback={<p>Pending</p>}><main><button onClick={() => setLabel("changed")}>Change</button><XList slots={{ footer: <div>Footer</div> }}>
     <XColumn field="direct" />
     {kind !== "removed" && <XPreset key={kind === "pending" ? "discarded" : "live"} label={kind.startsWith("pending") ? "discarded" : label} />}
     <XColumn field="conditional" />
@@ -80,6 +99,15 @@ export function server(authored) { return renderToString(<App authored={authored
     });
     afterAll(async () => { if (directory !== "") await rm(directory, { recursive: true, force: true }); });
 
+    it("SSR resolves the accepted entry and places both slots on their first read", () => {
+      for (const authored of [true, false]) {
+        const output = server(authored).replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><");
+        assert.match(output, new RegExp(`<li>${seed.first}<em[^>]*title="Initial"[^>]*>Preset detail</em></li>`));
+        assert.match(output, new RegExp(`<strong[^>]*>${seed.first}<input[^>]*value="Preset default"[^>]*></strong>`, "i"));
+        assert.match(output, /<footer><div[^>]*>Footer<\/div><\/footer>/);
+      }
+    });
+
     for (const [engine, browserType] of [["Chromium", chromium], ["Firefox", firefox], ["WebKit", webkit]] as const) {
       it(`${engine} commits real preset updates without replacing its accepted entry`, async () => {
         const browser = await launchParityBrowser(browserType);
@@ -93,7 +121,7 @@ export function server(authored) { return renderToString(<App authored={authored
               await page.setContent(`<div id="mount">${hydrate ? server(authored) : ""}</div>`);
               const item = page.locator("li").nth(1);
               if (hydrate) {
-                assert.equal(await item.textContent(), "state-selectedPreset detail");
+                assert.equal(await item.textContent(), `${seed.first}Preset detail`);
                 assert.equal(await item.locator("em").getAttribute("title"), "Initial");
               }
               await page.evaluate(`Object.assign(window, { authored: ${authored}, presetConnections: [], presetDisconnections: [], attempts: 0,
@@ -105,29 +133,36 @@ export function server(authored) { return renderToString(<App authored={authored
                 originalInput: document.querySelector('strong input') })`);
               if (hydrate) assert.equal(await page.evaluate(`window.originalInput === window.serverInput && window.originalInput.value === 'before hydration'`), true);
               await page.locator("strong input").fill("edited");
-              await page.locator("button").click();
-              assert.equal(await item.textContent(), "state-selectedPreset detail");
-              await page.evaluate(`window.presetConnections[0].host.state.local = true`);
-              await page.waitForFunction(`document.querySelectorAll('li')[1]?.textContent === 'changedPreset detail'`);
+              await page.getByRole("button", { name: "Change" }).click();
+              assert.equal(await item.textContent(), `${seed.first}Preset detail`);
+              await page.waitForFunction(`window.presetConnections[0].host.props.label.value === 'changed'`);
+              await page.evaluate(`window.presetConnections[0].host.state.${seed.edit}`);
+              await page.waitForFunction(`document.querySelectorAll('li')[1]?.textContent === ${JSON.stringify(`${seed.after}Preset detail`)}`);
               assert.equal(await item.locator("em").getAttribute("title"), "Active");
+              assert.equal(await page.locator("strong em").count(), 0);
               assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry &&
-                window.originalEntry.field === 'changed' && window.originalRoot.textContent === 'changed' &&
+                window.originalEntry.field === ${JSON.stringify(seed.after)} && window.originalRoot.textContent === ${JSON.stringify(seed.after)} &&
                 window.originalInput === document.querySelector('strong input') && window.originalInput.value === 'edited'`), true);
               if (!authored && target === "react") for (const pending of ["pending", "pending-props"]) {
                 const attempts = await page.evaluate(`window.attempts`);
                 await page.evaluate(`window.abandon(${JSON.stringify(pending)})`);
                 await page.waitForFunction(`window.attempts > ${attempts}`);
-                assert.equal(await item.textContent(), "changedPreset detail");
+                assert.equal(await item.textContent(), `${seed.after}Preset detail`);
                 assert.equal(await page.evaluate(`window.presetConnections.length === 1 && window.presetDisconnections.length === 0`), true);
-                assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry && window.originalEntry.field === 'changed'`), true);
+                assert.equal(await page.evaluate(`window.listHost.state.columns[1] === window.originalEntry && window.originalEntry.field === ${JSON.stringify(seed.after)}`), true);
                 await page.evaluate(`window.cancelPending()`);
               }
-              await page.evaluate(`window.setKind(${JSON.stringify(authored ? "hidden" : "removed")})`);
+              if (authored) await page.getByRole("button", { name: "Toggle" }).click();
+              else await page.evaluate(`window.setKind('removed')`);
               await page.waitForFunction(`window.presetDisconnections.length === 1 && !document.querySelector('strong input')`);
-              if (!authored) assert.equal(await page.evaluate(`window.listHost.state.columns.length`), 2);
-              await page.evaluate(`window.setKind('normal')`);
-              await page.waitForFunction(`window.presetConnections.length === 2 && window.listHost.root.isConnected && document.querySelectorAll('li')[1]?.textContent === 'state-selectedPreset detail'`);
+              assert.equal(await page.evaluate(`window.listHost.state.columns.length`), 2);
+              assert.equal(await page.evaluate(`window.presetDisconnections[0] === window.presetConnections[0] && !window.originalInput.isConnected`), true);
+              if (authored) await page.getByRole("button", { name: "Toggle" }).click();
+              else await page.evaluate(`window.setKind('normal')`);
+              await page.waitForFunction(`window.presetConnections.length === 2 && window.listHost.root.isConnected &&
+                document.querySelectorAll('li')[1]?.textContent === ${JSON.stringify(`${seed.remount}Preset detail`)}`);
               assert.equal(await page.evaluate(`window.listHost.state.columns[1] !== window.originalEntry`), true);
+              assert.equal(await page.locator("strong input").inputValue(), "Preset default");
               assert.deepEqual(errors, []);
             } finally { await page.close(); }
           }

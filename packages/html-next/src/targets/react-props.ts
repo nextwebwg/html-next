@@ -148,5 +148,6 @@ export function useInitializedState<T>(evaluate: () => { value: unknown; status:
 
 export function reactPropsArtifact(version: string): GeneratedArtifact {
   return Object.freeze({ path: "react/props.ts", content: `import React from "react";\n${typedPropsModule(version)}
+export { sameAcceptedValue };
 ${DECLARED_EVENT_TYPE_SOURCE}${BOUNDARY}${INPUTS}${INITIALIZED_STATE}` });
 }
