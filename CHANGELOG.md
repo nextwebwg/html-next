@@ -4,6 +4,8 @@
 
 - Include Svelte presets in accepted-child lists through fixed delegation chains when their delegate bindings read declared props and their named slot content is static.
 
+- Resolve forwarded props in Svelte accepted-child lists at their authored position and keep the delegate's previous write when an input is invalid.
+
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.

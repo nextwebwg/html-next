@@ -198,7 +198,7 @@ interface RenderContext {
    * keeps): the list's name, the child's place, how many `eachKeys` enclose the list, and the slots
    * the list renders for it, which the child's own invocation leaves out.
    */
-  readonly listedChildren: Map<readonly TemplateNode[], { readonly list: string; readonly place: number; readonly depth: number; readonly slots: ReadonlySet<string> }>;
+  readonly listedChildren: Map<readonly TemplateNode[], { readonly list: string; readonly place: number; readonly depth: number; readonly slots: ReadonlySet<string>; readonly preset?: true }>;
   readonly presetBridge: boolean;
   readonly presetSlots: { readonly exportName: string; readonly local: string; readonly markup: string }[];
   readonly presetImports: Map<string, Map<string, string>>;
@@ -206,6 +206,9 @@ interface RenderContext {
   readonly plainSlots: ReadonlySet<string>;
   /** A bound prop of an accepted child's entry is checked as the child checks it (`checkListedProp`). */
   usesEntryChecks?: boolean;
+  usesEntryForwarding?: boolean;
+  usesEntryInvocationInput?: boolean;
+  usesCheckedForwarding?: boolean;
   /** Each `<slot of>` outlet's props, by accepted tag, as the child's slot declaration shapes them. */
   readonly outletProps: string[];
   readonly styleOwner?: string;
@@ -261,12 +264,12 @@ function strictTypeCheck(type: TypeNode, value: string, context: RenderContext):
   return `acceptsBindingDestination(${value}, ${JSON.stringify(type)})`;
 }
 
-function declaredReadGuard(plan: CompiledExpression, scope: Scope, context: RenderContext): string | undefined {
-  return declaredReferenceGuard(plan, scope, context.definition, (type, value) => strictTypeCheck(type, value, context), context.lowering);
+function declaredReadGuard(plan: CompiledExpression, scope: Scope, context: RenderContext, owner = context.definition): string | undefined {
+  return declaredReferenceGuard(plan, scope, owner, (type, value) => strictTypeCheck(type, value, context), context.lowering);
 }
 
-function conformingRead(plan: CompiledExpression, scope: Scope, context: RenderContext, source: string): { source: string; invalid: boolean } {
-  const guard = declaredReadGuard(plan, scope, context);
+function conformingRead(plan: CompiledExpression, scope: Scope, context: RenderContext, source: string, owner = context.definition): { source: string; invalid: boolean } {
+  const guard = declaredReadGuard(plan, scope, context, owner);
   return {
     source: guard === undefined ? source : `(${guard}) ? ${source} : Symbol.for('html-next.invalid-result')`,
     invalid: guard !== undefined || mayProduceInvalidResult(plan.ast, scope),
@@ -474,9 +477,7 @@ function entryPropValue(
   const literal = given.find(attribute => attribute.kind === "literal");
   const fallback = "default" in contract ? literalValueSource(contract.default) : "null";
   if (bound?.kind === "attribute" && bound.expressionPlan !== undefined) {
-    context.usesEntryChecks = true;
-    const checked = context.freshIdentifier("checked");
-    return `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(checkListedProp((${lowering.value(bound.expressionPlan.ast, scope)}) ?? ${fallback}, ${JSON.stringify(normalizeType(contract.type))}, false, ${!contract.required}))`;
+    return checkedEntryProp(lowering.value(bound.expressionPlan.ast, scope), contract, context);
   }
   if (literal?.kind === "literal") {
     const converted = invocationValue(contract, literal.value, "html", true);
@@ -485,18 +486,85 @@ function entryPropValue(
   return fallback;
 }
 
+function listedPropCheck(value: string, contract: PropContract, context: RenderContext): string {
+  context.usesEntryChecks = true;
+  return `checkListedProp(${value}, ${JSON.stringify(normalizeType(contract.type))}, false, ${!contract.required})`;
+}
+
+function checkedEntryProp(value: string, contract: PropContract, context: RenderContext): string {
+  const fallback = "default" in contract ? literalValueSource(contract.default) : "null";
+  const checked = context.freshIdentifier("checked");
+  return `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(${listedPropCheck(`(${value}) ?? ${fallback}`, contract, context)})`;
+}
+
+function invocationPropRecord(input: string, schema: string): string {
+  return `invocationProps(${input}, ${schema}, ${JSON.stringify([STATUS_INPUTS_PROP, BINDING_INPUTS_PROP, LITERAL_INPUTS_PROP])})`;
+}
+
+function forwardedInputRecord(rest: string, schema: string | undefined, context: RenderContext, check = false): string {
+  const forwarded = `forwardedAttributes(${rest})`;
+  if (schema === undefined) return forwarded;
+  if (!check) return `htmlAttributeInputs(${forwarded}, ${schema})`;
+  context.usesCheckedForwarding = true;
+  context.usesEntryChecks = true;
+  return `checkedForwardedInputs(${forwarded}, ${schema})`;
+}
+
+/** Replay the authored invocation's input writes before the component instance exists. */
+function presetInvocation(
+  node: ElementNode, owner: ComponentDefinition, receiving: ComponentDefinition, scope: Scope, rest: string | undefined,
+  lowering: Lowering, context: RenderContext, declarations: string[],
+): { readonly incoming: (name: string) => string; readonly rest: string } {
+  const props = Object.entries(receiving.contract.props);
+  const propFor = (attribute: string) => props.find(([name]) => asciiLowerCase(name) === attribute || kebabCase(name) === attribute);
+  const keyFor = (attribute: string) => propFor(attribute)?.[0] ?? attribute;
+  const forwards = rest !== undefined && node.attributes.some(attribute => attribute.kind === "forward");
+  const schema = forwards && props.length > 0 ? invocationSchema(receiving.contract.props) : undefined;
+  if (forwards) context.usesEntryForwarding = true;
+  if (schema !== undefined) context.usesHtmlInputs = context.usesEntryInvocationInput = true;
+  const bindings = node.attributes.filter(attribute => attribute.kind === "attribute" && attribute.target === undefined);
+  const parts = node.attributes.flatMap(attribute => {
+    if (attribute.kind === "forward") return forwards ? [`...${forwardedInputRecord(rest, schema, context, true)}`] : [];
+    if (attribute.kind !== "literal" && (attribute.kind !== "attribute" || attribute.target !== undefined || attribute.expressionPlan === undefined)) return [];
+    const key = keyFor(attribute.name);
+    const contract = propFor(attribute.name)?.[1];
+    if (attribute.kind === "literal") {
+      if (bindings.some(binding => keyFor(binding.name) === key)) return [];
+      return [`${objectKey(key)}: ${contract === undefined ? quote(attribute.value) : literalPropValue(attribute.value, contract)}`];
+    }
+    const plan = attribute.expressionPlan!;
+    const read = conformingRead(plan, scope, context, contract === undefined
+      ? lowering.attribute(plan.ast, scope, attribute.name) : lowering.value(plan.ast, scope), owner);
+    const literal = node.attributes.find(entry => entry.kind === "literal" && keyFor(entry.name) === key);
+    let value = read.source;
+    if (literal?.kind === "literal") {
+      const candidate = context.freshIdentifier("htmlNextPresetInput");
+      const fallback = contract === undefined ? quote(literal.value) : literalPropValue(literal.value, contract);
+      const valid = contract === undefined ? `${candidate} !== Symbol.for('html-next.invalid-result')`
+        : `${candidate} == null || ${listedPropCheck(candidate, contract, context)}.ok`;
+      value = `((${candidate}: unknown) => ${valid} ? ${candidate} : ${fallback})(${value})`;
+    }
+    return [`${objectKey(key)}: ${value}`];
+  });
+  const record = `{ ${parts.join(", ")} }`;
+  const read = context.freshIdentifier("htmlNextPresetInvocation");
+  declarations.push(`const ${read}: Record<string, unknown> = ${schema === undefined ? record : invocationPropRecord(record, schema)};`);
+  const consumed = JSON.stringify(props.map(([name]) => name));
+  return {
+    incoming: name => schema === undefined ? `${read}[${quote(name)}]` : `invocationInput(${read}, ${quote(name)})`,
+    rest: props.length === 0 ? read : `Object.fromEntries(Object.entries(${read}).filter(([name]) => !${consumed}.includes(name)))`,
+  };
+}
+
 function presetEntry(
   child: ElementNode, lineage: readonly string[], scope: Scope, lowering: Lowering, context: RenderContext,
 ): { readonly tag: string; readonly props: string; readonly slots: readonly string[] } | undefined {
   const stages = lineage.map(tag => context.componentGraph?.get(tag));
   const delegate = stages.at(-1);
   const author = stages.at(-2);
-  if (author === undefined || delegate === undefined || delegate.module !== undefined
-    || child.attributes.some(attribute => attribute.kind === "forward")) return undefined;
+  if (author === undefined || delegate === undefined || delegate.module !== undefined) return undefined;
   const named = presetSlotNames(author, delegate);
   if (named === undefined || Object.values(delegate.contract.props).some(prop => prop.select !== undefined)) return undefined;
-  let invocation = child;
-  let forwarded = new Set<string>();
   const presets: ComponentDefinition[] = [];
   for (const [index, preset] of stages.slice(0, -1).entries()) {
     const next = stages[index + 1];
@@ -505,38 +573,37 @@ function presetEntry(
     const inputs = preset.contract.props;
     if (root.name !== next.contract.tag || root.flow !== undefined || presetSlotNames(preset, next) === undefined
       || preset.controller !== undefined || preset.module !== undefined || Object.values(inputs).some(prop => prop.select !== undefined)) return undefined;
-    if (root.attributes.some((attribute, index) => attribute.kind === "forward" && index !== 0)) return undefined;
     if (root.attributes.some(attribute => attribute.kind === "attribute" && attribute.target === undefined
       && (attribute.twoWay || attribute.expressionPlan?.dependencies.some(dependency => !Object.hasOwn(inputs, dependency.split(".")[0]!))))) return undefined;
-    // Preserve the descriptor boundary when an undeclared caller input becomes a prop farther down.
-    forwarded = root.attributes[0]?.kind === "forward" ? new Set([...forwarded, ...invocation.attributes.flatMap(attribute =>
-      attribute.kind === "literal" || attribute.kind === "attribute" && attribute.target === undefined ? [attribute.name] : [])]) : new Set();
-    for (const name of Object.keys(inputs)) {
-      forwarded.delete(asciiLowerCase(name));
-      forwarded.delete(kebabCase(name));
-    }
-    if (Object.keys(next.contract.props).some(name => forwarded.has(asciiLowerCase(name)) || forwarded.has(kebabCase(name)))) return undefined;
-    invocation = root;
     presets.push(preset);
   }
 
-  invocation = child;
+  let invocation = child;
+  let owner = context.definition;
+  let rest: string | undefined = child.attributes.some(attribute => attribute.kind === "forward") ? "rest" : undefined;
   const reads: string[] = [];
   for (const preset of presets) {
+    const prepared = presetInvocation(invocation, owner, preset, scope, rest, lowering, context, reads);
     const code = new Map<string, string>();
     const types = new Map<string, Static>();
     for (const [name, contract] of Object.entries(preset.contract.props)) {
       const read = context.freshIdentifier("htmlNextPresetProp");
-      reads.push(`const ${read} = () => ${entryPropValue(name, contract, invocation, scope, lowering, context)};`);
-      code.set(name, `${read}()`);
+      reads.push(`const ${read} = ${checkedEntryProp(prepared.incoming(name), contract, context)};`);
+      code.set(name, read);
       types.set(name, { ...present(normalizeType(contract.type)), nullable: propValueIsNullable(contract) });
     }
     scope = { ...referenceContext(preset), code, types };
     invocation = preset.template;
+    owner = preset;
+    rest = prepared.rest;
   }
-  const fields = Object.entries(delegate.contract.props).map(([name, contract]) =>
-    `${objectKey(name)}: () => ${entryPropValue(name, contract, invocation, scope, lowering, context)}`);
-  const props = `{ ${fields.join(", ")} }`;
+  const prepared = presetInvocation(invocation, owner, delegate, scope, rest, lowering, context, reads);
+  const readProps = context.freshIdentifier("htmlNextPresetProps");
+  const contracts = Object.entries(delegate.contract.props);
+  const fields = contracts.map(([name, contract]) => `${objectKey(name)}: ${checkedEntryProp(prepared.incoming(name), contract, context)}`);
+  const getters = contracts.map(([name]) => `${objectKey(name)}: () => ${readProps}()[${quote(name)}]`);
+  const props = contracts.length === 0 ? "{}"
+    : `(() => { const ${readProps} = () => { ${reads.join(" ")} return { ${fields.join(", ")} }; }; return { ${getters.join(", ")} }; })()`;
   const imports = context.presetImports.get(author.contract.tag) ?? new Map<string, string>();
   if (named.size > 0) context.presetImports.set(author.contract.tag, imports);
   const slots = [...named].map(slot => {
@@ -546,7 +613,7 @@ function presetEntry(
     const explicit = author.template.children.some(node => projectionSlot(node) === slot && node.kind === "element" && node.name === "template");
     return `${objectKey(slot)}: [${local}, {}, ${!explicit}]`;
   });
-  return { tag: delegate.contract.tag, props: reads.length === 0 ? props : `(() => { ${reads.join(" ")} return ${props}; })()`, slots };
+  return { tag: delegate.contract.tag, props, slots };
 }
 
 /**
@@ -623,7 +690,7 @@ function childListSource(node: ElementNode, scope: Scope, lowering: Lowering, co
         const entry = delegated === undefined ? undefined : presetEntry(child, lineage.slice(0, match + 1), scope, lowering, context);
         if (entry !== undefined) {
           const at = place++;
-          context.listedChildren.set(child.children, { list, place: at, depth, slots: new Set() });
+          context.listedChildren.set(child.children, { list, place: at, depth, slots: new Set(), preset: true });
           return [`[[${[String(at), ...keys].join(", ")}], ${quote(entry.tag)}, ${entry.props}, { ${entry.slots.join(", ")} }]`];
         }
         return [warning(delegated === undefined ? `${named} accepts ${listedNames(accepts)}; this \`<${child.name}>\` is left out.`
@@ -1147,8 +1214,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
     if (attribute.kind === "forward") {
       const ordinarySelect = root && node.name === "select" && !context.rootBindings?.includes("value");
       const omitted = root && !component ? [...new Set([...(context.rootBindings ?? []).filter(name => !(inheritedOutputValue && name === "value")), ...node.name === "select" ? ["value"] : []])] : [];
-      const forwarded = `forwardedAttributes(rest${omitted.length > 0 ? `, ${JSON.stringify(omitted)}` : ""})`;
-      literals.push(`{...${htmlInputs === undefined ? forwarded : `htmlAttributeInputs(${forwarded}, ${htmlInputs})`}}`);
+      literals.push(`{...${forwardedInputRecord(`rest${omitted.length > 0 ? `, ${JSON.stringify(omitted)}` : ""}`, htmlInputs, context, root && context.presetBridge || listed?.preset === true)}}`);
       if (outputBinding !== undefined) literals.push(outputBinding);
       if (ordinarySelect) {
         context.usesAttributeBinding = true;
@@ -1586,7 +1652,7 @@ function renderNode(node: TemplateNode, root: boolean, scope: Scope, lowering: L
       const equals = attribute.indexOf("=");
       return `{...{ ${quote(attribute.slice(0, equals))}: ${attribute.slice(equals + 2, -1)} }}`;
     });
-    attributes.splice(0, attributes.length, `{...(invocationProps(${jsxAttributeRecord(inputs)}, ${htmlInputs}, ${JSON.stringify([STATUS_INPUTS_PROP, BINDING_INPUTS_PROP, LITERAL_INPUTS_PROP])}) as any)}`, ...attachments);
+    attributes.splice(0, attributes.length, `{...(${invocationPropRecord(jsxAttributeRecord(inputs), htmlInputs)} as any)}`, ...attachments);
   }
   if (!component && (forwards || outputValue || node.attributes.some(attribute => Object.hasOwn(Object.prototype, attribute.name)))) {
     const attachments = attributes.filter(attribute => attribute.startsWith("{@attach") || attribute.startsWith("bind:"));
@@ -1713,6 +1779,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
   const reserved = new Set(("await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield arguments eval undefined NaN Infinity globalThis window document String Number Boolean Object Array Symbol Map Set WeakMap WeakSet Reflect JSON Math Date RegExp Intl Promise Error TypeError CustomEvent Event Element HTMLElement Node HTMLInputElement HTMLTextAreaElement HTMLSelectElement queueMicrotask requestAnimationFrame "
     + "applyNamespacedAttributes htmlNextPrepared htmlNextPreparationId htmlNextPlaced htmlNextAccepted htmlNextPlain checkListedProp retainedBindingInput htmlPropValue parseHtmlLiteral acceptsBindingDestination classText styleText Decoration Props Snippet untrack useComponentHost useLifecycle propValidityState getContext setContext getAllContexts HtmlNextContextScope rootElement rootFocusPending event children slots rest rootAttrs rootMetadata nativeAttributes htmlAttributeInputs invocationProps forwardedAttrs forwardedAttributes next guard detail warnUnless write isString isNumber isInteger isBoolean rootAttributes publishState injectContext writePath checkedSlot setProperty decorate checkedProps acceptedProps inputAccepted propValidityContract propInputValues hostState hostStateTokens checkedProp selectedPropNode selectedBindingNode mountPropValidity updatePropValidity attachGenericBinding attachBoundControl syncBoundControl controlDefaults prepareHydrationControls observeBoundOptions BoundDefaults attachNativeEvents dispatchDeclared dispatchDeclaredTargets reflectedProp retainedSanitizedHtml useDataRead cycleCheckedComputed retainedValue retainedStructuralValue truthy text attribute math arithmetic concat join sortBy eachRows uniqueKeys").split(" "));
   for (const name of ["PropInputs", "InputBindings", "propInputs", "statusInputs", "inputVersion", "inputStatus", "inputReads", "checkPropInput", "requireInputStatus", "READY_INPUT", "UNRESOLVED_INPUT", "inputComputed", "inputRead", "inputDefault", "evaluateInput", "initializedState", "copyStateSeed"]) reserved.add(name);
+  for (const name of ["invocationInput", "checkedForwardedInputs"]) reserved.add(name);
   for (const name of [...importedNames, ...SVELTE_RENDER_EXPORTS]) reserved.add(name);
   const inputNames = new Map(target.props.map((prop) => [prop.name, freshIdentifier("htmlNextInputValue")]));
   for (const name of inputNames.values()) reserved.add(name);
@@ -2041,7 +2108,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(!headed ? [] : ["/* html-next head imports */"]),
     ...(computed.length > 0 || seeded.length > 0 ? [`import { cycleCheckedComputed${seeded.length > 0 ? ", initializedState" : ""} } from ${quote(options.reactivitySpecifier ?? "./reactivity.svelte")};`] : []),
     ...(data.some((declaration) => declaration.source !== undefined) ? [`import { useDataRead } from ${quote(options.dataSpecifier ?? "./data.svelte")};`] : []),
-    ...(templateForwardsAttributes(definition.template) ? [`import { forwardedAttributes } from ${quote(options.attributesSpecifier ?? "./attributes")};`] : []),
+    ...(templateForwardsAttributes(definition.template) || context.usesEntryForwarding ? [`import { forwardedAttributes } from ${quote(options.attributesSpecifier ?? "./attributes")};`] : []),
     ...(!context.usesNamespacedAttributes ? [] : [`import { applyNamespacedAttributes } from ${quote(options.attributesSpecifier ?? "./attributes")};`]),
     ...(context.usesControls ? [`import { attachGenericBinding, attachBoundControl, syncBoundControl, controlDefaults, prepareHydrationControls, observeBoundOptions, type BoundDefaults } from ${quote(options.controlSpecifier ?? "./control")};`] : []),
     ...(context.usesEvents ? [`import { attachNativeEvents${target.events.length === 0 ? "" : ", dispatchDeclared" + (usesTargetDispatch ? ", dispatchDeclaredTargets" : "")} } from ${quote(options.eventsSpecifier ?? "./events")};`] : []),
@@ -2050,7 +2117,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(context.usesStyleDecorations ? [`import { styleText } from ${quote(options.styleSpecifier ?? "./style/style.js")};`] : []),
     ...((context.usesComponentBindings || context.usesDeclaredFormats) ? [`import { acceptsBindingDestination } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(!context.usesSlotPropChecks ? [] : [`import { ${SLOT_PROP_IMPORT} } from ${quote(options.propsSpecifier ?? "./props")};`]),
-    ...(!context.usesHtmlInputs ? [] : [`import { htmlAttributeInputs, invocationProps } from ${quote(options.propsSpecifier ?? "./props")};`]),
+    ...(!context.usesHtmlInputs ? [] : [`import { htmlAttributeInputs, invocationProps${context.usesEntryInvocationInput ? ", invocationInput" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(!context.usesEntryChecks ? [] : [`import { checkPropInput as checkListedProp } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(usesControllerTypeChecks ? [`import { acceptsControllerWrite } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(hasProps || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 ? [`import { ${hasProps ? "PropInputs, type InputBindings, checkPropInput, mountPropValidity, updatePropValidity, " : ""}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computed.length === 0 ? "" : ", inputComputed"}${computed.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length === 0 ? "" : ", copyStateSeed"}${usesController && hasProps ? ", propValidityState" : ""}${selectors.length === 0 ? "" : ", selectedPropNode, selectedBindingNode, retainedBindingInput, htmlPropValue"}${structuredInputs.size > 0 ? ", parseHtmlLiteral" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
@@ -2079,6 +2146,15 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     `const rest = ${options.modulePreparation === undefined ? `${rawRest} as Record<string, unknown>` : `$derived(htmlNextPrepared.attributes(${rawRest} as Record<string, unknown>))`};`,
     ...(hasProps ? [`const ${context.reflectedPropName} = reflectedProp();`] : []),
     ...(publicSlots ? [`let slots = $derived(rest[${quote(SLOTS_PROP)}] as Record<string, Snippet<[Record<string, any>]> | null> | undefined);`] : []),
+    ...(context.usesCheckedForwarding ? [
+      "// A rejected forwarded write leaves the value written earlier in the invocation.",
+      "function checkedForwardedInputs(input: Record<string, unknown>, schema: Parameters<typeof htmlAttributeInputs>[1]): Record<string, unknown> {",
+      "  return Object.fromEntries(Object.entries(htmlAttributeInputs(input, schema)).filter(([name, value]) => {",
+      "    const prop = Object.hasOwn(schema, name) ? schema[name] : undefined;",
+      '    return prop === undefined || prop.type.kind === "selected" || checkListedProp(value, prop.type, false).ok;',
+      "  }));",
+      "}",
+    ] : []),
     // The compiled consumer's lists, or the accepted children that join them (`acceptChildren`).
     ...(listRoots.length === 0 ? [] : [`const htmlNextAccepted = acceptChildren({ ${listRoots.map(({ slot }) => `${quote(slot)}: ${JSON.stringify(definition.contract.slots![slot]!.accepts ?? [])}`).join(", ")} }, () => rest[${quote(LISTS_PROP)}]);`]),
     ...listRoots.map(({ variable, slot, type }) => `let ${variable} = $derived.by(() => htmlNextAccepted.list(${quote(slot)}) as ${type});`),
@@ -2337,7 +2413,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
   const component = `<!-- Generated by HTML Next ${version} for Svelte 5. Do not edit. -->\n${presetExports}${open}\n${formatted}\n</script>\n\n${template}\n${exportedSnippets}${style}`;
   return { component, usesHtml: context.htmlSites > 0,
     helpers: [
-      ...(templateForwardsAttributes(definition.template) || context.usesNamespacedAttributes ? ["attributes" as const] : []),
+      ...(templateForwardsAttributes(definition.template) || context.usesEntryForwarding || context.usesNamespacedAttributes ? ["attributes" as const] : []),
       ...(options.modulePreparation === undefined ? [] : ["bindings" as const]),
       ...(hasProps || context.usesEntryChecks || context.usesSlotPropChecks || context.usesHtmlInputs || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 || usesControllerTypeChecks || context.usesComponentBindings || context.usesDeclaredFormats || target.events.length > 0 ||
         (usesController && requestProps.length > 0) ? ["props" as const] : []),
