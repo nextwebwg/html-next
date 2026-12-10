@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Build the SDK before local verification tests so Angular fixtures can resolve its published declarations in a clean checkout.
+
 - Route eligible Linux checks through organization runners. Keep browser qualification, browser reuse planning, and the 36-shard catalog qualification on GitHub-hosted Linux. The organization pool remains available to smaller checks.
 
 ## 1.0.0-alpha.95
