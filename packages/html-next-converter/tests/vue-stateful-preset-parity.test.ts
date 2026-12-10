@@ -44,7 +44,7 @@ for (const mode of ["application", "library"] as const) {
       const out = join(directory, "out");
       const manifest = await convertComponents({ mode, target: "vue", root: directory, outDirectory: out, entries: ["components.html"] });
       await writeFile(join(directory, "tsconfig.json"), JSON.stringify({
-        compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true, skipLibCheck: true,
+        compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true, exactOptionalPropertyTypes: true, skipLibCheck: true,
           noEmit: true, allowImportingTsExtensions: true, lib: ["ES2022", "DOM", "DOM.Iterable"] },
         files: manifest.components.map(component => join(out, component.artifact)),
       }));
@@ -79,7 +79,7 @@ function app(authored) {
         default: () => [
           h(XColumn, { field: "direct" }),
           shown.value ? h(XPreset, { key: "live", label: label.value }) : null,
-          h(XPreset, { key: "spare", label: "spare" }),
+          h(XPreset, { label: "spare" }),
           h(XColumn, { field: "conditional" }),
         ],
         footer: () => h("div", "Footer"),
