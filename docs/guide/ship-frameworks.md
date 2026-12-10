@@ -17,7 +17,7 @@ Prebuilt versions are useful when consumers cannot add the HTML Next plugin. Thi
 Start with the package from [Publish a library](/html-next/ship), then install:
 
 ```bash
-npm install --save-dev @nextwebwg/html-next-converter vite@^8 @vitejs/plugin-vue @vitejs/plugin-react vue@^3.5 react@^19.3 typescript@~5.9 vue-tsc @types/react@^19
+npm install --save-dev @nextwebwg/html-next-converter vite@^8 @vitejs/plugin-vue @vitejs/plugin-react vue@^3.5.43 react@^19.3 typescript@~5.9 vue-tsc @types/react@^19
 ```
 
 ## Convert and build
@@ -130,7 +130,7 @@ Keep your package's name, version, license, and source export. Add `dist` to `fi
     },
     "./react/style.css": "./dist/react/style.css"
   },
-  "peerDependencies": { "vue": "^3.5.0", "react": "^19.3.0" },
+  "peerDependencies": { "vue": "^3.5.43", "react": "^19.3.0" },
   "peerDependenciesMeta": {
     "vue": { "optional": true },
     "react": { "optional": true }

@@ -155,6 +155,7 @@ export default defineConfig({
 });
 ```
 
+Use Vue `^3.5.43`, the peer range emitted by the converter.
 For React, use `target: "react"` with `@vitejs/plugin-react` in place of the Vue plugin.
 For Preact 11.1.0 or later, configure the Preact target with its standard preset:
 
@@ -186,10 +187,11 @@ import htmlNext from "@nextwebwg/html-next-unplugin/vite";
 const components = htmlNext({ target: "angular", entries: ["src/components/**/*.html"] });
 ```
 
-Install matching Angular packages, including `@angular/compiler-cli`, and its compatible TypeScript
-version. The adapter invokes that compiler for generated components and links partial-Ivy
-Angular dependencies. Your application's Angular compiler continues to compile its authored code.
-The supported baseline is Angular 21.2.24.
+Install matching Angular packages, including `@angular/compiler-cli`. At the Angular 21.2.24
+baseline, the compiler requires TypeScript `>=5.9 <6.1`. The baseline tests use TypeScript 5.9.3.
+For another Angular version, use the TypeScript range declared by its compiler. The adapter invokes
+that compiler for generated components and links partial-Ivy Angular dependencies. Your
+application's Angular compiler continues to compile its authored code.
 
 Run `html-next-sync` before standalone Angular typechecking. Extend the generated
 `src/html-next.angular.json` from your application tsconfig and include `src/html-next.d.ts`.

@@ -26,7 +26,7 @@ The native build creates ordinary DOM elements.
 
 ::: framework-vue
 
-Keep your project's usual Vue plugin. The current target is Vue 3.5.
+Keep your project's usual Vue plugin and use Vue `^3.5.43`. This is the peer range emitted by the Vue `3.5` converter target.
 
 :::
 
@@ -50,7 +50,7 @@ Keep your project's usual Svelte plugin. The current target is Svelte 5.57.1. Th
 
 ::: framework-angular
 
-Use Angular 21.2.24 or later with matching Angular packages, `@angular/compiler-cli`, and a compatible TypeScript version. Keep the compiler pipeline already used by your Angular application.
+Use Angular 21.2.24 or later with matching Angular packages and `@angular/compiler-cli`. At 21.2.24, the compiler requires TypeScript `>=5.9 <6.1`. The baseline tests use TypeScript 5.9.3. For another Angular version, follow its compiler's TypeScript peer range. Keep the compiler pipeline already used by your Angular application.
 
 :::
 

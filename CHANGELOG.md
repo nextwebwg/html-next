@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Document the generated Vue peer floor and the TypeScript range and tested version for the Angular compiler baseline.
+
 - Preserve the direction of text selections made before live or compiled native hydration.
 
 - Keep focus on controls in matching server-rendered list rows during live hydration.
