@@ -1399,11 +1399,13 @@ export function initializedState<T>(
   accepts: (value: unknown) => boolean,
   copy: <V>(value: V) => V,
   warn: () => void,
+  prepared?: { readonly value: unknown },
 ): Ref<T | null | undefined> & { status(): InputStatus; start(): void } {
   const cell = ref<T>() as Ref<T | null | undefined>
-  let seed: ReturnType<typeof cycleCheckedComputed<ReturnType<typeof evaluate>>> | undefined =
-    cycleCheckedComputed(evaluate)
-  let initialized = false
+  // Assign the seed into the owned cell: ref(seed) would reuse a caller's ref.
+  if (prepared !== undefined) cell.value = prepared.value as T
+  let initialized = prepared !== undefined
+  let seed = initialized ? undefined : cycleCheckedComputed(evaluate)
   let stop: (() => void) | undefined
   let notify = () => {}
   const claim = (): void => {
@@ -1626,7 +1628,11 @@ interface PresetProjection {
   readonly props: Record<string, unknown>
   readonly slots: Slots
 }
-export type PresetScope = Map<string, Ref<Ref<unknown> | undefined>>
+interface PreparedState {
+  readonly local: Ref<Ref<unknown> | undefined>
+  seed?: { readonly value: unknown } | undefined
+}
+export type PresetScope = Map<string, PreparedState>
 type PresetScopes = Map<string, PresetScope>
 type Preset = (
   given: Record<string, unknown>,
@@ -1635,11 +1641,44 @@ type Preset = (
 ) => PresetProjection
 const PRESET_SCOPES = Symbol('html-next:preset-scopes')
 
+function preparedState(scope: PresetScope, name: string): PreparedState {
+  let state = scope.get(name)
+  if (state === undefined) scope.set(name, state = { local: shallowRef<Ref<unknown>>() })
+  return state
+}
+
 /** Reads the seed until the SFC has set up its own local ref. */
 export function presetValue(scope: PresetScope, name: string, seed: unknown): unknown {
-  let state = scope.get(name)
-  if (state === undefined) scope.set(name, state = shallowRef<Ref<unknown>>())
-  return state.value === undefined ? seed : state.value.value
+  const local = preparedState(scope, name).local.value
+  return local === undefined ? seed : local.value
+}
+
+/** A synchronous initializer can claim its input on the same first read as the receiver's list. */
+export function presetInitialValue(
+  scope: PresetScope,
+  name: string,
+  evaluate: () => { value: unknown; status: InputStatus },
+  accepts: (value: unknown) => boolean,
+  copy: <T>(value: T) => T,
+): unknown {
+  const state = preparedState(scope, name)
+  const local = state.local.value
+  if (local !== undefined) return local.value
+  if (state.seed === undefined) {
+    const { value, status } = evaluate()
+    if (status.ready && !status.stale && value !== undefined && accepts(value)) {
+      state.seed = { value: copy(value) }
+    }
+  }
+  return state.seed?.value
+}
+
+/** Transfers a seed already accepted by the projection to the SFC's initialize-once state cell. */
+export function preparedPresetSeed(
+  scope: PresetScope | undefined,
+  name: string,
+): PreparedState['seed'] {
+  return scope?.get(name)?.seed
 }
 
 export function usePresetScope(tag: string): PresetScope | undefined {
@@ -1661,9 +1700,11 @@ export function bindPresetState(
 ): void {
   const state = scope?.get(name)
   if (state === undefined) return
-  state.value = local
+  state.local.value = local
   onBeforeUnmount(() => {
-    if (state.value === local) state.value = undefined
+    if (state.local.value !== local) return
+    state.seed = undefined
+    state.local.value = undefined
   })
 }
 
