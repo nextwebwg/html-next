@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
+
 - Preserve the direction of text selections made before live or compiled native hydration.
 
 - Keep focus on controls in matching server-rendered list rows during live hydration.

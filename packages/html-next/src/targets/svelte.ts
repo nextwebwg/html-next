@@ -207,6 +207,7 @@ interface RenderContext {
   readonly plainSlots: ReadonlySet<string>;
   /** A bound prop of an accepted child's entry is checked as the child checks it (`checkListedProp`). */
   usesEntryChecks?: boolean;
+  usesSelectedEntryTypes?: boolean;
   usesEntryForwarding?: boolean;
   usesEntryInvocationInput?: boolean;
   usesCheckedForwarding?: boolean;
@@ -513,15 +514,15 @@ function entryPropValue(
   return fallback;
 }
 
-function listedPropCheck(value: string, contract: PropContract, context: RenderContext): string {
+function listedPropCheck(value: string, contract: PropContract, context: RenderContext, type = JSON.stringify(normalizeType(contract.type))): string {
   context.usesEntryChecks = true;
-  return `checkListedProp(${value}, ${JSON.stringify(normalizeType(contract.type))}, false, ${!contract.required})`;
+  return `checkListedProp(${value}, ${type}, false, ${!contract.required})`;
 }
 
-function checkedEntryProp(value: string, contract: PropContract, context: RenderContext): string {
+function checkedEntryProp(value: string, contract: PropContract, context: RenderContext, type?: string): string {
   const fallback = "default" in contract ? literalValueSource(contract.default) : "null";
   const checked = context.freshIdentifier("checked");
-  return `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(${listedPropCheck(`(${value}) ?? ${fallback}`, contract, context)})`;
+  return `((${checked}) => ${checked}.ok ? ${checked}.value : ${fallback})(${listedPropCheck(`(${value}) ?? ${fallback}`, contract, context, type)})`;
 }
 
 function invocationPropRecord(input: string, schema: string): string {
@@ -591,7 +592,17 @@ function presetEntry(
   const author = stages.at(-2);
   if (author === undefined || delegate === undefined || delegate.module !== undefined) return undefined;
   const named = presetSlotProjection(author, delegate);
-  if (named === undefined || Object.values(delegate.contract.props).some(prop => prop.select !== undefined)) return undefined;
+  if (named === undefined) return undefined;
+  const contracts = Object.entries(delegate.contract.props).map(([name, contract]) => ({ name, contract }));
+  const selected = contracts.filter(({ contract }) => contract.select !== undefined);
+  if (selected.some(({ name, contract }) => {
+    const selector = delegate.contract.props[contract.select!.from];
+    const matches = (attribute: string) => attribute === asciiLowerCase(name) || attribute === kebabCase(name);
+    // A prepared entry can read declared selector props and bindings. Literal selected inputs
+    // also need the receiving component's HTML initialization and raw input record.
+    return selector === undefined || selector.select !== undefined || author.template.attributes.some(attribute =>
+      attribute.kind === "literal" && matches(attribute.name));
+  })) return undefined;
   const presets: ComponentDefinition[] = [];
   for (const [index, preset] of stages.slice(0, -1).entries()) {
     const next = stages[index + 1];
@@ -626,9 +637,20 @@ function presetEntry(
   }
   const prepared = presetInvocation(invocation, owner, delegate, scope, rest, lowering, context, reads);
   const readProps = context.freshIdentifier("htmlNextPresetProps");
-  const contracts = Object.entries(delegate.contract.props);
-  const fields = contracts.map(([name, contract]) => `${objectKey(name)}: ${checkedEntryProp(prepared.incoming(name), contract, context)}`);
-  const getters = contracts.map(([name]) => `${objectKey(name)}: () => ${readProps}().props[${quote(name)}]`);
+  const checked = new Map<string, string>();
+  if (selected.length > 0) {
+    context.usesSelectedEntryTypes = true;
+    // Fold the invocation writes first, then check the selector before any prop it selects.
+    for (const { name, contract } of propInputOrder(contracts)) {
+      const input = context.freshIdentifier("htmlNextPresetProp");
+      const type = contract.select === undefined ? undefined
+        : `selectedPropNode(${checked.get(contract.select.from)!}, ${literalValueSource(contract.select.options)})`;
+      reads.push(`const ${input} = ${checkedEntryProp(prepared.incoming(name), contract, context, type)};`);
+      checked.set(name, input);
+    }
+  }
+  const fields = contracts.map(({ name, contract }) => `${objectKey(name)}: ${checked.get(name) ?? checkedEntryProp(prepared.incoming(name), contract, context)}`);
+  const getters = contracts.map(({ name }) => `${objectKey(name)}: () => ${readProps}().props[${quote(name)}]`);
   const captures = [...new Set([...named.values()].flatMap(slot => slot.captures))];
   const locals = captures.map(name => `${objectKey(name)}: ${scope.code.get(name)!}`);
   const imports = context.presetImports.get(author.contract.tag) ?? new Map<string, string>();
@@ -2168,6 +2190,7 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(!context.usesSlotPropChecks ? [] : [`import { ${SLOT_PROP_IMPORT} } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(!context.usesHtmlInputs ? [] : [`import { htmlAttributeInputs, invocationProps${context.usesEntryInvocationInput ? ", invocationInput" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`]),
     ...(!context.usesEntryChecks ? [] : [`import { checkPropInput as checkListedProp } from ${quote(options.propsSpecifier ?? "./props")};`]),
+    ...(context.usesSelectedEntryTypes && selectors.length === 0 ? [`import { selectedPropNode } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(usesControllerTypeChecks ? [`import { acceptsControllerWrite } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...(hasProps || context.usesInputStatus || computed.length > 0 || seeded.length > 0 || contexts.length > 0 ? [`import { ${hasProps ? "PropInputs, type InputBindings, checkPropInput, mountPropValidity, updatePropValidity, " : ""}requireInputStatus, READY_INPUT, UNRESOLVED_INPUT${computed.length === 0 ? "" : ", inputComputed"}${computed.length === 0 && seeded.length === 0 && !context.usesInputExpressions ? "" : ", inputRead, inputDefault"}${context.usesInputExpressions || seeded.length > 0 ? ", evaluateInput" : ""}${seeded.length === 0 ? "" : ", copyStateSeed"}${usesController && hasProps ? ", propValidityState" : ""}${selectors.length === 0 ? "" : ", selectedPropNode, selectedBindingNode, retainedBindingInput, htmlPropValue"}${structuredInputs.size > 0 ? ", parseHtmlLiteral" : ""} } from ${quote(options.propsSpecifier ?? "./props")};`] : []),
     ...[...new Set([...context.imports, ...context.presetImports.keys()])].sort().map(tag => {
