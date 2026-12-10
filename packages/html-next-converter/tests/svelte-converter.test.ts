@@ -14,9 +14,16 @@ import { parseFragment, serialize, type DefaultTreeAdapterTypes } from "parse5";
 
 import { convertComponents } from "../src/index.js";
 import { formattingSource } from "../../html-next/tests/formatting-fixture.js";
+import { selectedPresetCase } from "./fixtures/svelte-preset-selected.js";
+import { conformanceScene } from "./helpers/conformance-scene.js";
 
 const temporary: string[] = [];
 let serverSerial = 0;
+const { JSDOM } = createRequire(new URL("../../html-next/package.json", import.meta.url))("jsdom") as {
+  JSDOM: new (html: string, options: { runScripts: "outside-only" }) => { window: {
+    document: Document; eval(source: string): unknown; close(): void;
+  } };
+};
 
 afterEach(async () => {
   await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
@@ -49,11 +56,6 @@ async function withMountedSvelte(out: string, name: string, props: Record<string
     bundle: true, write: false, platform: "browser", format: "iife",
     loader: { ".css": "empty" }, plugins: [sveltePlugin("client")],
   });
-  const { JSDOM } = createRequire(new URL("../../html-next/package.json", import.meta.url))("jsdom") as {
-    JSDOM: new (html: string, options: { runScripts: "outside-only" }) => { window: {
-      document: Document; eval(source: string): unknown; close(): void;
-    } };
-  };
   const { window } = new JSDOM("", { runScripts: "outside-only" });
   try {
     window.eval(bundle.outputFiles[0]!.text);
@@ -64,6 +66,46 @@ async function withMountedSvelte(out: string, name: string, props: Record<string
 }
 
 for (const mode of ["application", "library"] as const) {
+  it(`prepares selected Svelte preset entries before mounting in ${mode}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "html-next-svelte-selected-preset-"));
+    temporary.push(root);
+    const { definition } = conformanceScene(selectedPresetCase.source);
+    await writeFile(join(root, "preset.html"), definition);
+    const out = join(root, "out");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["preset.html"] });
+    const source = await readFile(join(out, "svelte/XPage.svelte"), "utf8");
+    const probe = Function("q", selectedPresetCase.expect.probe);
+    const read = (document: Document): unknown => probe((selector: string) => document.querySelector(selector));
+    const { window } = new JSDOM(await serverHtml(out, "XPage", source), { runScripts: "outside-only" });
+    try {
+      assert.deepEqual(read(window.document), selectedPresetCase.expect.result);
+    } finally {
+      window.close();
+    }
+    await withMountedSvelte(out, "XPage", {}, (document, flush) => {
+      assert.deepEqual(read(document), selectedPresetCase.expect.result);
+      const kept = ["#list p", "#delegate", "#delegate input"].map(selector => document.querySelector(selector));
+      for (const step of selectedPresetCase.expect.after) {
+        Function("document", step.action)(document);
+        flush();
+        assert.deepEqual(read(document), step.result);
+        ["#list p", "#delegate", "#delegate input"].forEach((selector, index) => assert.equal(document.querySelector(selector), kept[index]));
+      }
+    });
+    await writeFile(join(root, "cold.html"), definition.replace('name="step" type="integer" value="0"', 'name="step" type="integer" value="2"'));
+    const cold = join(root, "cold");
+    await convertComponents({ mode, target: "svelte", root, outDirectory: cold, entries: ["cold.html"] });
+    const coldSource = await readFile(join(cold, "svelte/XPage.svelte"), "utf8");
+    const { window: rejected } = new JSDOM(await serverHtml(cold, "XPage", coldSource), { runScripts: "outside-only" });
+    try {
+      const text = (selector: string) => rejected.document.querySelector(selector)?.textContent;
+      assert.deepEqual([text("#count"), text("#list span"), text("#delegate strong"), text("#list em"), text("#delegate em")],
+        ["1", "number:", "number:", "Borrowed ", "Owned "]);
+    } finally {
+      rejected.close();
+    }
+  });
+
   it(`lowers Svelte output values as attributes in ${mode}`, async () => {
     const root = await mkdtemp(join(tmpdir(), "html-next-svelte-output-"));
     temporary.push(root);

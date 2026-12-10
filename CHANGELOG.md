@@ -4,6 +4,10 @@
 
 - Resolve React and Preact accepted presets from synchronous prop seeds and structured initial state before the receiver renders.
 
+- Prepare Vue accepted presets from synchronous prop seeds and structured initial state, keeping the accepted value in the mounted preset's own state.
+
+- Resolve bound Svelte accepted-preset props against the delegate's checked selector before rendering borrowed slots.
+
 - Preserve the direction of text selections made before live or compiled native hydration.
 
 - Keep focus on controls in matching server-rendered list rows during live hydration.
