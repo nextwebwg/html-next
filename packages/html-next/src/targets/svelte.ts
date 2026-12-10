@@ -1941,10 +1941,9 @@ export function generateSvelteOutput(definition: ComponentDefinition, version: s
     ...(listRoots.length === 0 ? [] : [`const htmlNextAccepted = acceptChildren({ ${listRoots.map(({ slot }) => `${quote(slot)}: ${JSON.stringify(definition.contract.slots![slot]!.accepts ?? [])}`).join(", ")} }, () => rest[${quote(LISTS_PROP)}]);`]),
     ...listRoots.map(({ variable, slot, type }) => `let ${variable} = $derived.by(() => htmlNextAccepted.list(${quote(slot)}) as ${type});`),
     // The child's own props reach its entry through `inputReads`, declared below, so they are read late.
-    // A consumer that builds no list gives the child its slot snippets through `slots` and `children`.
-    // Own and borrowed outlets share the child's source frame for ordinary content.
-    ...(accepted ? [`const htmlNextPlaced = ownChild(() => rest[${quote(ENTRY_PROP)}], getAllContexts(), ${hasProps ? "() => inputReads" : "undefined"}, { tag: ${quote(definition.contract.tag)}, props: ${JSON.stringify(target.props.map((prop) => prop.name))}, slots: () => ({ ...slots${publicChildren ? "" : ', ...(children === undefined ? {} : { "": children })'} }), root: () => rootElement });`] : []),
-    ...(plainSlots.size === 0 ? [] : [`const htmlNextPlain = usePlainSlots((name: string) => ((slots as Readonly<Record<string, Snippet<[any]> | null>> | undefined)?.[name] ?? (name === "" ? ${publicChildren ? "undefined" : "children"} : undefined))${accepted ? ", htmlNextPlaced" : ""});`]),
+    // Implicit Svelte children are plain projection; explicit `slots` snippets can render at each outlet.
+    ...(accepted ? [`const htmlNextPlaced = ownChild(() => rest[${quote(ENTRY_PROP)}], getAllContexts(), ${hasProps ? "() => inputReads" : "undefined"}, { tag: ${quote(definition.contract.tag)}, props: ${JSON.stringify(target.props.map((prop) => prop.name))}, slots: () => ({ ...slots${publicChildren ? "" : ', ...(children === undefined ? {} : { "": plainSnippet(children) })'} }), root: () => rootElement });`] : []),
+    ...(plainSlots.size === 0 ? [] : [`const htmlNextPlain = usePlainSlots((name: string) => ((slots as Readonly<Record<string, Snippet<[any]> | null>> | undefined)?.[name] ?? (${!publicChildren && plainSlots.has("") ? 'name === "" && children !== undefined ? plainSnippet(children) : undefined' : "undefined"}))${accepted ? ", htmlNextPlaced" : ""});`]),
     ...context.outletProps,
     ...(initialBindingSources.length === 0 ? [] : [
       `function ${context.nativeBindingReadName}(name: string): (() => unknown) | undefined {`,

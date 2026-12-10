@@ -52,6 +52,35 @@ it("removes plain projection machinery from an ordinary Svelte button bundle", a
   assert.doesNotMatch(bundle.outputFiles[0]!.text, /class PlainFrame|childPlainFrame|isPlainSnippet|plainSnippet/);
 });
 
+it("places implicit Svelte children once and renders explicit snippets at both outlets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "html-next-svelte-repeated-outlets-"));
+  temporary.push(root);
+  await writeFile(join(root, "outlets.html"), `<template component="x-outlets"><div>
+    <p><slot>First</slot></p><b><slot>Second</slot></b>
+  </div></template><template component="x-list">
+    <defs><slot accepts="x-outlets" as="items"></slot></defs>
+    <section><slot></slot></section>
+  </template>`);
+  for (const mode of ["application", "library"] as const) {
+    const out = join(root, mode);
+    await convertComponents({ mode, target: "svelte", root, outDirectory: out, entries: ["outlets.html"] });
+    const html = await serverHtml(out, "App", `<script>
+      import XOutlets from "./XOutlets.svelte";
+      import XList from "./XList.svelte";
+    </script>
+      {#snippet repeat()}<em>Explicit</em>{/snippet}
+      <XOutlets><i>Plain</i></XOutlets>
+      <XList><XOutlets><i>Accepted</i></XOutlets></XList>
+      <XOutlets slots={{ "": repeat }} />
+      <XOutlets />`);
+    const markup = html.replace(/<!--.*?-->/g, "");
+    assert.ok(markup.includes("<p><i>Plain</i></p><b>Second</b>"), markup);
+    assert.ok(markup.includes("<p><i>Accepted</i></p><b>Second</b>"), markup);
+    assert.ok(markup.includes("<p><em>Explicit</em></p><b><em>Explicit</em></b>"), markup);
+    assert.ok(markup.includes("<p>First</p><b>Second</b>"), markup);
+  }
+});
+
 it("converts a simple component to compilable Svelte 5 in both graph modes", async () => {
   const root = await mkdtemp(join(tmpdir(), "html-next-svelte-converter-"));
   temporary.push(root);
