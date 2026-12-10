@@ -40,6 +40,8 @@ Each component that declares a controller also gets its [typed host](/html-next/
 | Angular 21.2.24 | `.ts` standalone components with native attribute selectors | Native scoped CSS in component metadata |
 | Svelte 5.57.1 | `.svelte` single-file components | `<style>` |
 
+The Vue target selector is `3.5`. Its conversion inventory emits `vue: "^3.5.43"` in `package.peerDependencies`.
+
 The generated files use their target framework directly. The converter copies controllers, writes the helper files each component needs, and records their dependencies in the conversion inventory.
 
 Preact components use Preact JSX and public types. Build them with `@preact/preset-vite`,
@@ -97,6 +99,8 @@ For most component libraries, [publish your HTML files](/html-next/ship) and giv
 Unsupported constructs fail explicitly. The [proposal](/declarative-components/) defines the component language; the [converter documentation](https://github.com/nextwebwg/html-next/tree/main/packages/html-next-converter) describes the implementation's current coverage.
 
 ## Angular {#angular}
+
+Build with matching Angular packages. At Angular 21.2.24, `@angular/compiler-cli` requires TypeScript `>=5.9 <6.1`. The baseline tests use TypeScript 5.9.3.
 
 Angular standalone components keep the native host declared by the source. Use `<button ui-button>` for a button root or `<div x-counter>` for a div root, and import the generated class into your component's `imports`. Follow the [Angular setup and typechecking instructions](/html-next/usage?target=angular).
 

@@ -34,6 +34,8 @@ their source while the root reports validity; a later typed binding is checked s
 Vue property binding should supply a number or boolean as that type, not as a string. Prop-free
 components do not include this helper.
 
+The Vue target selector is `3.5`. Generated Vue libraries declare `vue: "^3.5.43"` in the conversion inventory's peer dependencies.
+
 ```sh
 html-next-convert vue 'components/**' --mode library --out-dir generated
 ```
@@ -103,10 +105,11 @@ scoping rules with `ViewEncapsulation.None`.
 html-next-convert angular 'components/**' --mode library --out-dir generated
 ```
 
-Build generated TypeScript with `@angular/compiler-cli` and a TypeScript version compatible with
-your Angular installation. Publish source or use Angular's partial compilation for library output.
-The baseline is Angular 21.2.24. The manifest adds `@angular/core` as a peer, plus `@angular/common`
-when template outlets are used. See the [Angular Vite setup](../html-next-unplugin/README.md#angular)
+Build generated TypeScript with matching Angular packages. The Angular 21.2.24 compiler
+(`@angular/compiler-cli`) requires TypeScript `>=5.9 <6.1`. The baseline tests use TypeScript 5.9.3.
+Publish source or use Angular's partial compilation for library output.
+The inventory declares `@angular/core` as a peer, plus `@angular/common`
+when generated slot or style helpers need it. See the [Angular Vite setup](../html-next-unplugin/README.md#angular)
 for compiler-visible source imports and typed `<ng-template>` slots.
 
 Declared events remain native `CustomEvent`s on the host. Bind with Angular's `(saved)="receive($event)"`;
