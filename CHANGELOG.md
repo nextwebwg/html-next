@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Report authored children that a receiving slot rejects when checking or building a component graph.
+
 - Preserve literal Angular consumer children at the first repeated plain outlet and render fallback at later outlets, including after server rendering and hydration.
 
 - Run the manual converter corpus on the same GitHub-hosted Linux pool as required browser checks.

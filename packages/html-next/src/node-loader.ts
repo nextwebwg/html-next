@@ -29,6 +29,7 @@ export interface NodeLoaderOptions {
   readonly isImplementationBoundary?: BuildGraphOptions["isImplementationBoundary"];
   /** Check-only recovery. Rejects with all collected compiler diagnostics. */
   readonly collectDiagnostics?: boolean;
+  readonly validateAcceptedChildren?: boolean;
   readonly baseURL?: string;
   readonly resolvePackage?: (specifier: string, parentURL: string) => ResolvedResource;
   /** Application import map; mapped bare specifiers resolve before package resolution, relative to baseURL. */
@@ -162,6 +163,7 @@ export async function loadNodeComponents(
     fetchComponent: readComponent,
     prepareStyles: styles.prepare,
     inspectDefinitions: nestedRootStyleWarnings,
+    ...(options.validateAcceptedChildren ? { validateAcceptedChildren: true } : {}),
     ...(options.isImplementationBoundary === undefined ? {} : { isImplementationBoundary: options.isImplementationBoundary }),
     ...(options.collectDiagnostics === undefined ? {} : { collectDiagnostics: options.collectDiagnostics }),
     ...(options.isApplicationURL === undefined ? {} : { isApplicationURL: options.isApplicationURL }),

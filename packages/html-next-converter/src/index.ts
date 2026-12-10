@@ -403,7 +403,7 @@ async function planConversion(options: CheckConversionOptions, collectDiagnostic
     }
     seenEntries.add(entry);
   }
-  const graph = await loadNodeComponents(entries, { baseURL: pathToFileURL(`${projectRoot}${sep}`).href, collectDiagnostics });
+  const graph = await loadNodeComponents(entries, { baseURL: pathToFileURL(`${projectRoot}${sep}`).href, collectDiagnostics, validateAcceptedChildren: true });
   // Only the native Vite build builds the `transitions` extension; conversion leaves its directives out.
   const unsupported: HtmlDiagnostic[] = [...graph.nodes.values()].flatMap(({ definition }) => {
     const [first] = transitionElements(definition);

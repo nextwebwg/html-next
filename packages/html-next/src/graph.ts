@@ -1,7 +1,7 @@
-import { fail, HtmlDiagnosticError, HtmlDiagnosticAggregateError, recoverDiagnostic, type HtmlDiagnostic } from "./diagnostics.js";
+import { fail, getDiagnosticLocation, HtmlDiagnosticError, HtmlDiagnosticAggregateError, recoverDiagnostic, type HtmlDiagnostic } from "./diagnostics.js";
 import type { ComponentResourceResolver, ResolvedResource } from "./resolve.js";
 import { withoutPageWideEntries } from "./head-rules.js";
-import type { ComponentDefinition } from "./template.js";
+import { componentLineage, type ComponentDefinition, type ElementNode, type LiteralAttribute, type TemplateNode } from "./template.js";
 
 export interface FetchedComponent {
   readonly url: string;
@@ -50,6 +50,8 @@ export interface ComponentGraph {
 export interface BuildGraphOptions {
   /** Collect independent resource failures, then reject with all diagnostics. */
   readonly collectDiagnostics?: boolean;
+  /** Build-only validation of authored nodes assigned to slots with `accepts`. */
+  readonly validateAcceptedChildren?: boolean;
   readonly resolver: ComponentResourceResolver;
   readonly fetchComponent: ComponentFetcher;
   readonly parseComponentResource: ComponentResourceParser;
@@ -258,11 +260,56 @@ export async function buildComponentGraph(
       ...(draft.implementationBoundary ? { implementationBoundary: true as const } : {}),
     })]);
   }
-  for (const warning of options.inspectDefinitions?.(nodeEntries.filter(([, node]) => !node.implementationBoundary).map(([, node]) => node.definition)) ?? []) warn(warning);
+  const definitions = nodeEntries.filter(([, node]) => !node.implementationBoundary).map(([, node]) => node.definition);
+  if (options.validateAcceptedChildren) {
+    const byTag = new Map(nodeEntries.map(([, { definition }]) => [definition.contract.tag, definition]));
+    const invalid = definitions.flatMap((definition) => invalidAcceptedChildren(definition, byTag));
+    if (invalid.length > 0) throw new HtmlDiagnosticAggregateError(invalid);
+  }
+  for (const warning of options.inspectDefinitions?.(definitions) ?? []) warn(warning);
   return Object.freeze({
     roots: Object.freeze(roots),
     nodes: new Map(nodeEntries),
     tags: new Map(Array.from(tags).sort(byKey)),
     ...(diagnostics.length === 0 ? {} : { warnings: Object.freeze(diagnostics) }),
   });
+}
+
+function invalidAcceptedChildren(definition: ComponentDefinition, byTag: ReadonlyMap<string, ComponentDefinition>): HtmlDiagnostic[] {
+  const diagnostics: HtmlDiagnostic[] = [];
+  const inspect = (node: TemplateNode): void => {
+    if (node.kind === "text") return;
+    if (node.kind === "slot") { node.fallback?.forEach(inspect); return; }
+    const slots = byTag.get(node.name)?.contract.slots;
+    if (slots !== undefined) {
+      const validate = (child: TemplateNode, inheritedSlot = "", carrier: ElementNode = node): void => {
+        // An outlet supplies content at runtime; its incoming projection can come from elsewhere.
+        if (child.kind === "slot") return;
+        const assigned = child.kind === "element" ? child.attributes.find((attribute): attribute is LiteralAttribute =>
+          attribute.kind === "literal" && attribute.name === "slot") : undefined;
+        const slot = inheritedSlot || assigned?.value || "";
+        const accepts = slots[slot]?.accepts;
+        if (child.kind === "element" && child.name === "template" && (assigned === undefined || child.flow?.kind === "match")) {
+          child.children.forEach((node) => validate(node, slot, child));
+          return;
+        }
+        if (accepts === undefined) return;
+        if (child.kind === "text") {
+          const segments = child.segments ?? [child];
+          if (!segments.some((segment) => segment.expressionPlan === undefined && /[^\t\n\f\r ]/.test(segment.value))) return;
+        } else if (componentLineage(child.name, (tag) => byTag.get(tag)).some((tag) => accepts.includes(tag))) return;
+        const named = slot === "" ? "default slot" : `\`${slot}\` slot`;
+        const subject = child.kind === "text" ? "text" : `\`<${child.name}>\``;
+        diagnostics.push({
+          code: "HT035", source: definition.source.file,
+          message: `\`${node.name}\`'s ${named} accepts ${accepts.map((tag) => `\`${tag}\``).join(", ")}; this ${subject} is left out.`,
+          ...getDiagnosticLocation(child) ?? getDiagnosticLocation(carrier),
+        });
+      };
+      node.children.forEach((child) => validate(child));
+    }
+    node.children.forEach(inspect);
+  };
+  inspect(definition.template);
+  return diagnostics;
 }
