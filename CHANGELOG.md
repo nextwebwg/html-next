@@ -14,6 +14,8 @@
 
 - Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.
 
+- Include prop-driven Vue presets in accepted child lists with their resolved delegate props, and let a borrowed named outlet place the preset's content while its default content stays at the delegate's root.
+
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.

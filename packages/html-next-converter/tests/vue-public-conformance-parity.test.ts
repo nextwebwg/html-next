@@ -193,7 +193,8 @@ export const render = () => renderToString(createSSRApp({ render: () => ${consum
               await vue.setContent(`${baseStyle}<style>${output.css}</style><main></main>`);
               await vue.addScriptTag({ path: output.bundle });
               await hydrated.setContent(`${baseStyle}<style>${output.css}</style><main>${output.server}</main>`);
-              const serverDOM = await hydrated.locator("main").evaluate((root) => root.innerHTML);
+              const mount = hydrated.locator("body > main");
+              const serverDOM = await mount.evaluate((root) => root.innerHTML);
               assert.ok("probe" in testCase.expect);
               const program = `
                 function snapshot(node) {
@@ -221,7 +222,7 @@ export const render = () => renderToString(createSSRApp({ render: () => ${consum
               await hydrated.addScriptTag({ path: output.bundle });
               const hydratedResult = await hydrated.evaluate((script) => Function(script)(), program);
               assert.deepEqual(withoutStylingMarkers(hydratedResult, tags), withoutStylingMarkers(liveResult, tags),
-                `public Vue hydrated behavior differs: before=${serverDOM} after=${await hydrated.locator("main").evaluate((root) => root.innerHTML)} warnings=${warnings.join(" | ")}`);
+                `public Vue hydrated behavior differs: before=${serverDOM} after=${await mount.evaluate((root) => root.innerHTML)} warnings=${warnings.join(" | ")}`);
               await assertPixelsEqual(hydrated, await capturePixels(hydrated), await capturePixels(live), "public Vue hydrated pixels differ", live);
               for (const step of testCase.expect.after ?? []) {
                 await Promise.all([live, vue, hydrated].map((page) => page.evaluate((action) => Function(action)(), step.action)));
