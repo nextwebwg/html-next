@@ -39,12 +39,13 @@ const textButton = `<template component="x-text-button"><defs><prop name="link" 
 <template $match><a $when="$link" href="#target"><span class="caption"><slot></slot></span></a>
 <button $else type="button"><span class="caption"><slot></slot></span></button></template></template>`;
 
-export async function plainSlotRendering(target: "react" | "preact", application?: (entry: string) => string): Promise<{ directory: string; html: string; entry: string }> {
+export async function plainSlotRendering(target: "react" | "preact", application?: (entry: string) => string,
+  extraSources: Readonly<Record<string, string>> = {}): Promise<{ directory: string; html: string; entry: string }> {
   const directory = await mkdtemp(join(tmpdir(), `html-next-${target}-plain-server-`));
   try {
     const sources = { ...plainSlotFiles, "repeated.html": repeatedPlainSource, "moving.html": dynamicPlainSource, "conditional.html": conditionalSlots, "receiving.html": receivingSlots, "text-button.html": textButton,
       "page.html": `<template component="x-ssr-plain"><main>${plainSlotInvocations}<x-repeat-page></x-repeat-page></main></template>` };
-    for (const [name, source] of Object.entries(sources)) await writeFile(join(directory, name), source);
+    for (const [name, source] of Object.entries({ ...sources, ...extraSources })) await writeFile(join(directory, name), source);
     const output = join(directory, "out");
     const manifest = await convertComponents({ mode: "library", target, root: directory, outDirectory: output, entries: ["*.html"] });
     const entry = join(output, manifest.output.entry);
