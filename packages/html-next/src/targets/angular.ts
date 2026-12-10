@@ -128,6 +128,11 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
   const placedSlots = (child: ComponentDefinition): string[] => !acceptedTags.has(child.contract.tag) ? []
     : [...new Set([...Object.keys(child.contract.slots ?? {}), ...(child.slots ?? []).map(slot => slot.name ?? "")])];
   const sharedSlots = (child: ComponentDefinition): ReadonlySet<string> => new Set([...placedSlots(child), ...repeatedSlotNames(child)]);
+  const captures = placedSlots(definition);
+  const captured = (name: string): string => {
+    const index = captures.indexOf(name);
+    return index < 0 ? "" : ` ?? this.hnCaptures()[${index}]?.template`;
+  };
   const childProviders: string[] = [];
   let ownNames: Names | undefined;
   const chain: ComponentDefinition[] = [];
@@ -507,9 +512,8 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
       if (sharedSlots(names.definition).has(slot) && !nativeView) {
         const selected = outlet(slot, names.definition); helper("children"); helper("slots"); helper("value");
         const fallback = `hnFallback${serial++}`;
-        const captures = placedSlots(definition);
-        const captured = captures.includes(slot) ? ` ?? this.hnCaptures()[${captures.indexOf(slot)}]?.template` : "";
-        return `<ng-template #${fallback}>${renderChildren(node.fallback ?? [], names, projection)}</ng-template><ng-container [hnNextChildSlot]="this.${selected.query}()?.template${captured}" [hnNextChildSlotFallback]="${fallback}"></ng-container>`;
+        if (!captures.includes(slot)) captures.push(slot);
+        return `<ng-template #${fallback}>${renderChildren(node.fallback ?? [], names, projection)}</ng-template><ng-container [hnNextChildSlot]="this.${selected.query}()?.template${captured(slot)}" [hnNextChildSlotFallback]="${fallback}"></ng-container>`;
       }
       if (nativeView) {
         const fallback = node.fallback?.length ? `hnFallback${serial++}` : undefined;
@@ -928,19 +932,19 @@ export function generateAngularConversion(definition: ComponentDefinition, versi
     return renderChildren(root.children, names, projection);
   };
   let template = compose(definition);
+  if (captures.length > 0) {
+    // Angular projects literal consumer children into one template per slot. The outlets share
+    // that template, so the existing plain-content claim selects a single destination.
+    template += captures.map(name => `<ng-template hnNextCapture><ng-content${name === "" ? "" : ` select="[slot='${escapeHtml(name)}']"`}></ng-content></ng-template>`).join("");
+    fields.push("readonly hnCaptures = viewChildren(HtmlNextCapture);");
+  }
   if (acceptedTags.has(definition.contract.tag)) {
     // An accepted child: its parent's content query finds this entry, and `<slot of>` renders the slot templates it lists.
     if (nativeView) return unsupported(`an accepted component with a template root (<${definition.contract.tag}>).`);
     for (const name of placedSlots(definition)) outlet(name, definition);
     helper("children");
     const entry = field();
-    // Plain content a hand-written consumer gives a slot: this child's own `<ng-content>` for it, in a template its parent's
-    // `<slot of>` renders as plain content, or warns about when the outlet gives props.
-    const captures = placedSlots(definition);
-    template += captures.map(name => `<ng-template hnNextCapture><ng-content${name === "" ? "" : ` select="[slot='${escapeHtml(name)}']"`}></ng-content></ng-template>`).join("");
-    if (captures.length > 0) fields.push("readonly hnCaptures = viewChildren(HtmlNextCapture);");
-    const capture = (name: string): string => captures.includes(name) ? ` ?? this.hnCaptures()[${captures.indexOf(name)}]?.template` : "";
-    fields.push(`readonly ${entry} = acceptedChild(${quote(definition.contract.tag)}, this.hnRoot.nativeElement, { ${Object.keys(definition.contract.props).map(name => `${propertyKey(name)}: () => ${ownNames!.code.get(name)}`).join(", ")} }, { ${[...slotDirectives].map(([name, slot]) => `${propertyKey(name)}: () => this.${slot.query}()?.template${capture(name)}`).join(", ")} });`);
+    fields.push(`readonly ${entry} = acceptedChild(${quote(definition.contract.tag)}, this.hnRoot.nativeElement, { ${Object.keys(definition.contract.props).map(name => `${propertyKey(name)}: () => ${ownNames!.code.get(name)}`).join(", ")} }, { ${[...slotDirectives].map(([name, slot]) => `${propertyKey(name)}: () => this.${slot.query}()?.template${captured(name)}`).join(", ")} });`);
     methods.push(`ngAfterContentInit(): void { connectChild(this.${entry}); }`);
     childProviders.push(`{ provide: ACCEPTED_CHILD, useFactory: () => inject(${definition.contract.name}).${entry} }`);
   }
