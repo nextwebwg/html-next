@@ -2,7 +2,7 @@
 
 ## 1.0.0-alpha.96
 
-- Include single-hop Svelte presets in accepted-child lists when their delegate bindings read declared props and their named slot content is static.
+- Include Svelte presets in accepted-child lists through fixed delegation chains when their delegate bindings read declared props and their named slot content is static.
 
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
