@@ -12,6 +12,8 @@
 
 - Include directly authored Angular presets in accepted-child lists with their resolved delegate props and borrowed slot content.
 
+- Resolve accepted React and Preact presets before rendering their receiver, including typed delegated inputs and borrowed slots.
+
 - Preserve Svelte output text when writing value attributes, and retain explicit host styles on delegated roots.
 
 - Resolve accepted presets to their matching component's props and slots in live, Node, and compiled native output.

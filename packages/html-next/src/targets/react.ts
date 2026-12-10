@@ -12,9 +12,9 @@ import { fail } from "../diagnostics.js";
 import { compilePath, isEnumeratedBoolean, type ExpressionNode } from "../expression.js";
 import { parseDuration } from "../duration.js";
 import { asciiLowerCase, componentName, kebabCase, propAttribute } from "../names.js";
-import { isPreformattedElement } from "../language.js";
+import { isPreformattedElement, isWhitespaceDiscardingElement } from "../language.js";
 import { getDomInterface } from "../platform.js";
-import { orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, templateForwardsAttributes, type ComponentDefinition, type ContextDeclaration, type DataDeclaration, type ElementNode, type EventBinding, type HandlerDeclaration, type ReactiveDeclaration, type SlotContract, type SlotNode, type TemplateNode } from "../template.js";
+import { componentLineage, orderedAttributeWrites, repeatedSlotNames, definitionMayInvokeComponents, elementMatchRoot, iteratedRefNames, rootArms, templateForwardsAttributes, type ComponentDefinition, type ContextDeclaration, type DataDeclaration, type ElementNode, type EventBinding, type HandlerDeclaration, type ReactiveDeclaration, type SlotContract, type SlotNode, type TemplateNode } from "../template.js";
 import { REACT_EVENTS_EXPORTS } from "./react-events.js";
 import { REACT_RENDER_EXPORTS, REACT_RENDER_SPECIFIER } from "./react-render.js";
 import { formatReact, jsxAttributeRecord } from "./vue-format.js";
@@ -180,6 +180,8 @@ interface EventAttachment {
 }
 
 interface RenderState {
+  readonly forwardChildEntry?: boolean;
+  readonly preparingChild?: boolean;
   readonly preact: boolean;
   readonly definition: ComponentDefinition;
   readonly observe: (scope: Scope) => Scope;
@@ -533,7 +535,8 @@ function renderNode(node: TemplateNode, scope: RenderScope, lowering: Lowering, 
     // A slot with `as` renders its content as its lists read it, each accepted child with its entry.
     const accepting = state.definition.contract.slots?.[node.name ?? ""]?.as !== undefined;
     const supplied = accepting ? `htmlNextLists.content[${name}]`
-      : node.name === undefined ? "props.children" : `props.slots?.[${name}]`;
+      : node.name !== undefined ? `props.slots?.[${name}]`
+      : state.preparingChild ? '(props.children ?? props.slots?.[""])' : "props.children";
     const fallback = (node.fallback ?? []).map((child) => renderNode(child, scope, lowering, imports, handlers, attachments, state, undefined, false, inSvg)).join("");
     if (accepting) state.afterOutlet = true;
     if ((node.props?.length ?? 0) > 0) {
@@ -971,35 +974,17 @@ function renderNode(node: TemplateNode, scope: RenderScope, lowering: Lowering, 
       && child.attributes.some((attribute) => attribute.kind === "literal" && attribute.name === "slot"));
     componentChildren = defaultCarrier?.children ?? defaults;
     defaultTemplate = defaultCarrier !== undefined;
-    // `templates`: a `<template slot>` for a slot without props renders afresh at each `<slot of>` outlet, so an entry gives it as a function.
-    const slotsSource = (tag: string, groups: ReadonlyMap<string, readonly TemplateNode[]>, slotScope: RenderScope, _templates = false): string => `{ ${[...groups].map(([name, children]) => {
-      const carrier = children.find((child): child is ElementNode => child.kind === "element" && child.name === "template");
-      const contracts = state.slotsByTag?.get(tag);
-      // A slot declared with props that no outlet of the component renders is placed by its parent's `<slot of>`.
-      const declared = contracts?.some((slot) => slot.name === name) === true ? undefined : state.componentGraph?.get(tag)?.contract.slots?.[name];
-      const contract = contracts?.find((slot) => slot.name === name)
-        ?? (declared === undefined ? undefined : { name, required: false, props: Object.keys(declared.props), declared: declared.props });
-      if ((contract?.props?.length ?? 0) > 0) {
-        const alias = `__slotProps${state.nextSlotAlias++}`;
-        const projectedScope: RenderScope = withReferenceTypes({
-          ...slotScope,
-          code: new Map([...slotScope.code, ...contract!.props!.map((prop) => [prop, `${alias}[${quote(prop)}]`] as const)]),
-          types: new Map([...slotScope.types, ...contract!.props!.map((prop) => [prop, slotPropStatic(contract!.declared?.[prop])] as const)]),
-          local: true,
-        }, contract!.props!.map(prop => [prop, contract!.declared?.[prop] === undefined ? undefined : normalizeType(contract!.declared[prop]!.type)]));
-        if (carrier !== undefined) return `${quote(name)}: (${alias}: Record<string, any>) => <>${carrier.children.map((child) => renderNode(child, projectedScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`;
-      }
-      const content = carrier === undefined ? children : carrier.children;
-      if (carrier !== undefined) return `${quote(name)}: () => <>${content.map((child) => renderNode(child, slotScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`;
-      return `${quote(name)}: ${content.length === 0 ? "undefined" : `<>${content.map((child) => renderNode(child, slotScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`}`;
-    }).join(", ")} }`;
+    const slotsSource = (tag: string, groups: ReadonlyMap<string, readonly TemplateNode[]>, slotScope: RenderScope): string =>
+      invocationSlotsSource(tag, groups, slotScope, lowering, imports, handlers, attachments, state, inSvg);
     // Columns as markup: a slot with `accepts` and `as` takes one entry per accepted child, which the
     // receiving component reads before it renders (components#columns-as-markup). The entries are
     // written first, so each accepted child knows its entry's key when it renders.
     const invoked = state.componentGraph?.get(node.name);
     const accepting = Object.entries(invoked?.contract.slots ?? {}).filter(([, declared]) => declared.as !== undefined && (declared.accepts?.length ?? 0) > 0);
-    // Whitespace between accepted children is not content, and a table part's outlet must not render it.
-    if (accepting.some(([slot]) => slot === "")) componentChildren = componentChildren.filter((child) => !isWhitespace(child));
+    // Preserve visible spacing between inline projected roots. Table and SVG structure cannot render it.
+    if (accepting.some(([slot]) => slot === "") && discardsDefaultSlotWhitespace(invoked!.template)) {
+      componentChildren = componentChildren.filter((child) => !isWhitespace(child));
+    }
     const lists = accepting.length === 0 ? undefined : `htmlNextAs={{ ${accepting.map(([slot, declared]) => {
       const group = slot === "" ? componentChildren : slots.get(slot) ?? [];
       const carrier = group.find((child): child is ElementNode => child.kind === "element" && child.name === "template"
@@ -1011,6 +996,7 @@ function renderNode(node: TemplateNode, scope: RenderScope, lowering: Lowering, 
     // An accepted child that provides contexts gives them to its entry, found by the entry's key.
     const site = state.entrySites.get(node.attributes);
     if (site !== undefined) bindings.push(`htmlNextEntry={${entryKeySource(site, state.rowKeys)}}`);
+    else if (rootTag !== undefined && state.forwardChildEntry) bindings.push(`htmlNextEntry={_htmlNextEntry}`);
   }
   if (classRules.length > 0) {
     const base = [...classes];
@@ -1126,7 +1112,64 @@ function slotGroups(children: readonly TemplateNode[]): { readonly slots: Map<st
   return { slots, defaults };
 }
 
+/** Render the authored content assigned to each invocation slot, including the default slot when borrowed. */
+function invocationSlotsSource(tag: string, groups: ReadonlyMap<string, readonly TemplateNode[]>, slotScope: RenderScope,
+  lowering: Lowering, imports: Set<string>, handlers: ReadonlySet<string>, attachments: EventAttachment[], state: RenderState, inSvg = false): string {
+  return `{ ${[...groups].map(([name, children]) => {
+    const carrier = children.find((child): child is ElementNode => child.kind === "element" && child.name === "template"
+      && child.attributes.some((attribute) => attribute.kind === "literal" && attribute.name === "slot"));
+    const contracts = state.slotsByTag?.get(tag);
+    // A slot declared with props that no outlet of the component renders is placed by its parent's `<slot of>`.
+    const declared = contracts?.some((slot) => slot.name === name) === true ? undefined : state.componentGraph?.get(tag)?.contract.slots?.[name];
+    const contract = contracts?.find((slot) => slot.name === name)
+      ?? (declared === undefined ? undefined : { name, required: false, props: Object.keys(declared.props), declared: declared.props });
+    if ((contract?.props?.length ?? 0) > 0) {
+      const alias = `__slotProps${state.nextSlotAlias++}`;
+      const projectedScope: RenderScope = withReferenceTypes({
+        ...slotScope,
+        code: new Map([...slotScope.code, ...contract!.props!.map((prop) => [prop, `${alias}[${quote(prop)}]`] as const)]),
+        types: new Map([...slotScope.types, ...contract!.props!.map((prop) => [prop, slotPropStatic(contract!.declared?.[prop])] as const)]),
+        local: true,
+      }, contract!.props!.map(prop => [prop, contract!.declared?.[prop] === undefined ? undefined : normalizeType(contract!.declared[prop]!.type)]));
+      if (carrier !== undefined) return `${quote(name)}: (${alias}: Record<string, any>) => <>${carrier.children.map((child) => renderNode(child, projectedScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`;
+    }
+    const content = carrier === undefined ? children : carrier.children;
+    if (carrier !== undefined) return `${quote(name)}: () => <>${content.map((child) => renderNode(child, slotScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`;
+    return `${quote(name)}: ${content.length === 0 ? "undefined" : `<>${content.map((child) => renderNode(child, slotScope, lowering, imports, handlers, attachments, state, undefined, true, inSvg)).join("")}</>`}`;
+  }).join(", ")} }`;
+}
+
+function allSlotGroups(children: readonly TemplateNode[]): ReadonlyMap<string, readonly TemplateNode[]> {
+  const { slots, defaults } = slotGroups(children);
+  if (defaults.length > 0) slots.set("", defaults);
+  return slots;
+}
+
+/** A projected node can be prepared without its owner's refs or handlers. */
+function canPrepareProjection(node: TemplateNode): boolean {
+  if (node.kind === "text") return true;
+  if (node.kind === "slot") return node.of === undefined && (node.fallback ?? []).every(canPrepareProjection);
+  return node.ref === undefined && (node.events?.length ?? 0) === 0 && node.attributes.every((attribute) =>
+    attribute.kind !== "forward" && attribute.kind !== "property" && !(attribute.kind === "attribute" && attribute.twoWay)) &&
+    node.children.every(canPrepareProjection);
+}
+
 const isWhitespace = (node: TemplateNode): boolean => node.kind === "text" && node.expressionPlan === undefined && node.segments === undefined && /^[\t\n\f\r ]*$/.test(node.value);
+
+function discardsDefaultSlotWhitespace(root: ElementNode): boolean {
+  const outlets: boolean[] = [];
+  const visit = (node: TemplateNode, discards: boolean): void => {
+    if (node.kind === "element") {
+      const inside = node.name === "template" ? discards : isWhitespaceDiscardingElement(node.name);
+      for (const child of node.children) visit(child, inside);
+    } else if (node.kind === "slot") {
+      if (node.of === undefined && node.name === undefined) outlets.push(discards);
+      for (const child of node.fallback ?? []) visit(child, discards);
+    }
+  };
+  visit(root, false);
+  return outlets.length > 0 && outlets.every(Boolean);
+}
 
 /** "`a`", "`a` and `b`", "`a`, `b` and `c`". */
 function listed(names: readonly string[]): string {
@@ -1190,6 +1233,59 @@ function entryKeySource(segments: readonly KeySegment[], rowKeys: ReadonlyMap<re
   return segments.map((segment) => typeof segment === "string" ? quote(segment) : `":" + identityKey(${rowKeys.get(segment) ?? "undefined"})`).join(" + ");
 }
 
+/** Prop values available on an invocation before its component renders. */
+function descriptorProps(node: ElementNode, declared: Readonly<Record<string, PropContract>>, scope: RenderScope, lowering: Lowering): string[] {
+  return Object.entries(declared).map(([name, contract]) => {
+    const matches = node.attributes.filter((attribute) => (attribute.kind === "literal" || attribute.kind === "attribute" && attribute.target === undefined && attribute.twoWay !== true) &&
+      (attribute.name === asciiLowerCase(name) || attribute.name === kebabCase(name)));
+    const attribute = matches.find((candidate) => candidate.kind === "attribute") ?? matches[0];
+    const absent = "default" in contract ? JSON.stringify(contract.default) : "null";
+    if (attribute?.kind === "literal") {
+      const parsed = invocationValue(contract, attribute.value, "html", true);
+      return `${propKey(name)}: ${parsed === undefined ? absent : JSON.stringify(parsed)}`;
+    }
+    if (attribute?.kind === "attribute" && attribute.expressionPlan !== undefined) {
+      const value = lowering.value(attribute.expressionPlan.ast, scope);
+      return `${propKey(name)}: (${value}) ?? ${absent}`;
+    }
+    return `${propKey(name)}: ${absent}`;
+  });
+}
+
+/** Build a preset invocation's input in the same write order as its rendered component. */
+function presetInputProps(node: ElementNode, declared: Readonly<Record<string, PropContract>>, scope: RenderScope, lowering: Lowering, forward?: string): string[] {
+  const attributes = node.attributes;
+  const writes = forward !== undefined ? attributes : [...attributes.filter(({ kind }) => kind === "literal"), ...attributes.filter(({ kind }) => kind !== "literal")];
+  const result: string[] = [];
+  const fields = new Map<string, string>();
+  const flush = (spread: boolean): void => {
+    if (fields.size === 0) return;
+    const props = [...fields].map(([name, value]) => `${propKey(name)}: ${value}`);
+    result.push(...spread ? [`...{ ${props.join(", ")} }`] : props);
+    fields.clear();
+  };
+  for (const attribute of writes) {
+    if (attribute.kind === "forward" && forward !== undefined) {
+      // A separate spread keeps keys on opposite sides of a forwarding write ordered.
+      flush(true);
+      result.push(forward);
+      continue;
+    }
+    if (attribute.kind !== "literal" && (attribute.kind !== "attribute" || attribute.target !== undefined || attribute.twoWay || attribute.expressionPlan === undefined)) continue;
+    const prop = Object.keys(declared).find((name) => asciiLowerCase(name) === attribute.name || kebabCase(name) === attribute.name);
+    const name = prop ?? reactAttribute(attribute.name);
+    if (attribute.kind === "attribute") {
+      const ast = attribute.expressionPlan!.ast;
+      fields.set(name, prop === undefined ? lowering.attribute(ast, scope, attribute.name) : lowering.value(ast, scope));
+    } else if (forward === undefined || !attributes.some((binding) => binding.kind === "attribute" && binding.target === undefined && binding.name === attribute.name)) {
+      const value = prop === undefined ? attribute.value : invocationValue(declared[prop]!, attribute.value, "html", true);
+      fields.set(name, value === undefined ? "undefined" : JSON.stringify(value));
+    }
+  }
+  flush(false);
+  return result;
+}
+
 /**
  * The entries a consumer gives a slot with `accepts` (components#columns-as-markup), as array spread
  * source: one per accepted child in content order, following each child's `$if`, `$each`, `$with` and
@@ -1200,7 +1296,7 @@ function entryKeySource(segments: readonly KeySegment[], rowKeys: ReadonlyMap<re
 function childDescriptors(
   children: readonly TemplateNode[], scope: RenderScope, lowering: Lowering, state: RenderState, receiver: ComponentDefinition,
   slot: string, accepts: readonly string[], as: string,
-  slotsSource: (tag: string, groups: ReadonlyMap<string, readonly TemplateNode[]>, scope: RenderScope, templates: boolean) => string,
+  slotsSource: (tag: string, groups: ReadonlyMap<string, readonly TemplateNode[]>, scope: RenderScope) => string,
 ): string {
   const named = `\`${receiver.contract.tag}\`'s ${slot === "" ? "default slot" : `\`${slot}\` slot`}`;
   // The receiver warns under its own file, as live warns under the slot's definition.
@@ -1217,29 +1313,20 @@ function childDescriptors(
     const { flow, ...body } = child;
     const entry = (bodyScope: RenderScope, keySegments: readonly KeySegment[], keys: ReadonlyMap<readonly unknown[], string>): string => {
       if (body.name === "template") return spread(items(body.children, bodyScope, keySegments, keys, false));
-      if (!accepts.includes(body.name)) {
-        let preset: string | undefined;
-        for (let root = state.componentGraph?.get(body.name)?.root; root?.kind === "component" && preset === undefined; root = state.componentGraph?.get(root.tag)?.root) {
-          if (accepts.includes(root.tag)) preset = root.tag;
-        }
-        return preset === undefined ? leftOut(body.name, `${named} accepts ${listed(accepts)}; this \`<${body.name}>\` is left out.`)
-          : leftOut(body.name, `\`<${body.name}>\` is a preset of \`${preset}\`, which ${named} accepts; a preset among accepted children is not supported yet, so it is left out.`);
-      }
+      const match = componentLineage(body.name, (tag) => state.componentGraph?.get(tag)).find((tag) => accepts.includes(tag));
+      if (match === undefined) return leftOut(body.name, `${named} accepts ${listed(accepts)}; this \`<${body.name}>\` is left out.`);
       state.entrySites.set(child.attributes, keySegments);
       const declared = state.componentGraph?.get(body.name)?.contract.props ?? {};
-      const props = Object.entries(declared).map(([name, contract]) => {
-        const attribute = body.attributes.find((candidate) => (candidate.kind === "literal" || candidate.kind === "attribute" && candidate.target === undefined && candidate.twoWay !== true) &&
-          (candidate.name === asciiLowerCase(name) || candidate.name === kebabCase(name)));
-        const absent = "default" in contract ? JSON.stringify(contract.default) : "null";
-        if (attribute?.kind === "literal") {
-          const parsed = parseTypedValue(attribute.value, contract.type, "$", "html");
-          return `${propKey(name)}: ${parsed.ok ? JSON.stringify(parsed.value) : quote(attribute.value)}`;
-        }
-        if (attribute?.kind === "attribute" && attribute.expressionPlan !== undefined) return `${propKey(name)}: (${lowering.value(attribute.expressionPlan.ast, bodyScope)}) ?? ${absent}`;
-        return `${propKey(name)}: ${absent}`;
-      });
-      const groups = slotGroups(body.children).slots;
-      return `[{ key: ${entryKeySource(keySegments, keys)}, tag: ${quote(body.name)}, props: { ${props.join(", ")} }${groups.size === 0 ? "" : `, slots: ${slotsSource(body.name, groups, bodyScope, true)}`} }]`;
+      const isPreset = match !== body.name;
+      const props = isPreset ? presetInputProps(body, declared, bodyScope, lowering) : descriptorProps(body, declared, bodyScope, lowering);
+      const groups = allSlotGroups(body.children);
+      const slots = groups.size === 0 ? [] : [`slots: ${slotsSource(body.name, groups, bodyScope)}`];
+      const key = entryKeySource(keySegments, keys);
+      if (isPreset) {
+        const message = `\`<${body.name}>\` is a preset of \`${match}\` whose delegation cannot be read before rendering; its root is left out of the list.`;
+        return `${lowering.use("describeChild")}(${key}, ${componentName(body.name)}.htmlNextChild, { ${[...props, ...slots].join(", ")} }, ${JSON.stringify(accepts)}, ${leftOut(body.name, message)})`;
+      }
+      return `[{ key: ${key}, tag: ${quote(body.name)}, props: { ${props.join(", ")} }${slots.length === 0 ? "" : `, ${slots[0]}`} }]`;
     };
     if (flow === undefined) return [entry(itemScope, segments, rowKeys)];
     if (flow.kind === "if" && flow.testPlan !== undefined) return [`(${lowering.condition(flow.testPlan.ast, itemScope)} ? ${entry(itemScope, segments, rowKeys)} : [])`];
@@ -1343,8 +1430,9 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     Object.values(other.contract.slots ?? {}).some(slot => slot.as !== undefined && slot.accepts?.includes(definition.contract.tag)));
   // A hand-written consumer's accepting parent finds this component among its children by its tag, and a preset by its root's.
   const claimSlots = acceptedBy || repeatedSlotNames(definition).size > 0;
-  const childTags = [definition.contract.tag];
-  for (let root = definition.root; root?.kind === "component" && !childTags.includes(root.tag); root = options.componentGraph?.get(root.tag)?.root) childTags.push(root.tag);
+  const childTags = componentLineage(definition.contract.tag, (tag) => tag === definition.contract.tag ? definition : options.componentGraph?.get(tag));
+  const markChild = childTags.some((tag) => acceptedTags.has(tag));
+  const forwardChildEntry = childTags.slice(1).some((tag) => acceptedTags.has(tag));
   const invalidateStateName = usesController && states.length > 0 ? allocate("rerender") : "";
   const invalidateSetterName = invalidateStateName !== "" && options.target === "preact" ? allocate("rerenderTick") : "";
   // The paths handler and bound-control writes changed, which the controller host reads after each commit.
@@ -1454,7 +1542,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     ...(target.props.length === 0 ? [] : ["{...reflectedAttrs}"])];
   const styles = compileComponentStylesForConversion(definition.css, definition, options.componentGraph, { nativeValueMetadata: options.target !== "preact" });
   const hostStateNames = componentStateNames(definition, options.componentGraph);
-  const renderState: RenderState = { preact: options.target === "preact", definition, status: declarationStatus, observe: source => inputScope(source, (name, read) => read !== scope.code.get(name) ? undefined
+  const renderState: RenderState = { forwardChildEntry, preact: options.target === "preact", definition, status: declarationStatus, observe: source => inputScope(source, (name, read) => read !== scope.code.get(name) ? undefined
     : Object.hasOwn(definition.contract.props, name) ? `propInputs.status(${quote(name)})`
       : computedByName.has(name) ? read.replace(/\.get\(\)$/, ".status()") : declarationStatus(name, read)), slotsByTag: options.slotsByTag, propsByTag: options.propsByTag, propContractsByTag: options.propContractsByTag,
     componentGraph: options.componentGraph, lists: lists.length > 0, claimSlots, slotPath: [], entrySites: new Map(), rowKeys: new Map(), outletProps: [],
@@ -1462,6 +1550,39 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     usesRetainedText: false, usesRetainedValue: false, usesOutputValue: false, allocate };
   const markup = renderNode(root, scope, lowering, imports, new Set(handlers.map((handler) => handler.name)), attachments, renderState,
     { tag: definition.contract.tag, reflections, captureRoot: true, hostState: hostStateNames.length > 0 });
+  const delegate = definition.root?.kind === "component" ? options.componentGraph?.get(definition.root.tag) : undefined;
+  let prepareDelegate = "";
+  if (forwardChildEntry && delegate !== undefined && root.flow === undefined && lists.length === 0 &&
+    states.length + contexts.length + computed.length + data.length + scriptNames.size === 0 && root.children.every(canPrepareProjection)) {
+    const previewScope = { ...scope, code: new Map(target.props.map((prop) => [prop.name, `previewProps[${quote(prop.name)}]`])) };
+    const forwards = root.attributes.some(({ kind }) => kind === "forward");
+    const schema = forwards && Object.keys(delegate.contract.props).length > 0 ? invocationSchema(delegate.contract.props, reactAttribute) : undefined;
+    const unclaimed = JSON.stringify(["children", "slots", "ref", "htmlNextEntry", "component", "data-component", ...target.props.map(({ name }) => name),
+      ...target.requests.flatMap(({ propName, callbackName }) => [propName, callbackName])]);
+    const forwarded = `forwardedAttributes(props, ${unclaimed})`;
+    const given = presetInputProps(root, delegate.contract.props, previewScope, lowering, !forwards ? undefined
+      : `...${schema === undefined ? forwarded : `htmlAttributeInputs(${forwarded}, ${schema})`}`);
+    const groups = allSlotGroups(root.children);
+    if (groups.size > 0) {
+      const previewState: RenderState = { ...renderState, preparingChild: true, claimSlots: false, observe: (source) => source, status: () => undefined,
+        nextSlotAlias: 0, nextRetainedAlias: 0, entrySites: new Map(), rowKeys: new Map(), afterOutlet: false };
+      given.push(`slots: ${invocationSlotsSource(delegate.contract.tag, groups, previewScope, lowering, imports, new Set(), attachments, previewState)}`);
+      if (previewState.usesSlotPropChecks) renderState.usesSlotPropChecks = true;
+    }
+    prepareDelegate = `, delegate: (props: Record<string, any>, previewProps: Record<string, any>) => ({ mark: ${componentName(delegate.contract.tag)}.htmlNextChild, given: { ${given.join(", ")} } })`;
+  }
+  const readChildProps = !markChild || target.props.length === 0 || target.props.some(({ contract }) =>
+    contract.select !== undefined && !Object.hasOwn(definition.contract.props, contract.select.from)) ? ""
+    : `, read: (given: Readonly<Record<string, unknown>>) => {
+      const resolved: Record<string, unknown> = {};
+      ${propInputOrder(target.props).map(({ name, contract }) => {
+        const type = contract.select === undefined ? JSON.stringify(normalizeType(contract.type))
+          : `selectedPropNode(resolved[${quote(contract.select.from)}], ${JSON.stringify(contract.select.options)})`;
+        const fallback = "default" in contract ? JSON.stringify(contract.default) : "null";
+        return `resolved[${quote(name)}] = ((parsed) => parsed.ok ? parsed.value ?? ${fallback} : ${fallback})(checkPropInput(given[${quote(name)}], ${type}, false, ${!contract.required}));`;
+      }).join("\n      ")}
+      return resolved;
+    }`;
   const usesEvents = attachments.some((attachment) => attachment.bindings.length > 0) || target.events.length > 0;
   const hasNativeBindings = attachments.some((attachment) => attachment.bindings.length > 0 && !attachment.listensOnly);
   const usesEventHooks = attachments.some((attachment) => attachment.listensOnly);
@@ -1605,7 +1726,7 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
       "    throw Object.assign(new Error(`HR008: ${message}`), { name: 'HtmlDiagnosticError', diagnostic: Object.freeze({ code: 'HR008', message }) });",
       "  }",
     ]),
-    `  const { children: _children, slots: _slots, ${lists.length === 0 ? "" : "htmlNextAs: _htmlNextAs, "}${acceptedBy ? "htmlNextEntry: _htmlNextEntry, " : ""}${target.props.length === 0 ? "" : "[BINDING_INPUTS_PROP]: _inputBindings, "}${[...target.props.map((prop) => prop.name), ...target.requests.flatMap((request) => [request.propName, request.callbackName])]
+    `  const { children: _children, slots: _slots, ${lists.length === 0 ? "" : "htmlNextAs: _htmlNextAs, "}${acceptedBy || forwardChildEntry ? "htmlNextEntry: _htmlNextEntry, " : ""}${target.props.length === 0 ? "" : "[BINDING_INPUTS_PROP]: _inputBindings, "}${[...target.props.map((prop) => prop.name), ...target.requests.flatMap((request) => [request.propName, request.callbackName])]
       .map((prop) => `${propKey(prop)}: ${allocate(`_${prop.replace(/[^A-Za-z0-9_$]/g, "_")}`)}`).join(", ")}${target.props.length + target.requests.length === 0 ? "" : ", "}...nativeAttrs } = props;`,
     '  const renderedIdentity = nativeAttrs["component"] ?? nativeAttrs["data-component"];',
     '  delete nativeAttrs["component"];',
@@ -2010,8 +2131,8 @@ export function generateReactOutput(definition: ComponentDefinition, version: st
     // Server rendering reads how many head-declaring components enclose each one from this context.
     `  return (${definition.head !== undefined ? `<HeadDepth value={headDepth}>${componentMarkup}</HeadDepth>` : componentMarkup});`,
     "}",
-    ...(!childTags.some((tag) => acceptedTags.has(tag)) ? [] : [`${name}.htmlNextChild = { tags: ${JSON.stringify(childTags)}, props: { ${Object.entries(definition.contract.props ?? {})
-      .map(([prop, contract]) => `${propKey(prop)}: ${"default" in contract ? JSON.stringify(contract.default) : "null"}`).join(", ")} } };`]),
+    ...(!markChild ? [] : [`${name}.htmlNextChild = { tags: ${JSON.stringify(childTags)}, props: { ${Object.entries(definition.contract.props ?? {})
+      .map(([prop, contract]) => `${propKey(prop)}: ${"default" in contract ? JSON.stringify(contract.default) : "null"}`).join(", ")} }${readChildProps}${prepareDelegate} };`]),
     ...(usesScopedAttachments ? [
       "",
       "type ScopedPath = (() => readonly (string | number)[]) | undefined;",
