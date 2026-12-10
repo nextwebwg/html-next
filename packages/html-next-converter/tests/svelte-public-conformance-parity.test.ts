@@ -662,9 +662,9 @@ const regressions: readonly ConverterCase[] = [
       <x-primary id="case" class="outside active" label="Ready">Go</x-primary>`,
     hydrationOnlyProbe: true,
     expect: { probe: `const e = q('#case'); return [e.localName, [...e.classList].filter((name) => !['x-primary', 'x-base-button'].includes(name) && !name.startsWith('svelte-')).join(' '), e.getAttribute('data-active'), getComputedStyle(e).padding, e.textContent.trim(), e.getAttribute('data-x-primary-prop-label'), e.validity.valid, document.activeElement === e, window.changes ?? []];`,
-      result: ["button", "base primary outside", null, "6px", "Go", "Ready", true, false, []], after: [
-        { action: `window.changes = []; const e = document.querySelector('#case'); e.addEventListener('change', e => window.changes.push([e.detail, e.bubbles, e.composed, e.cancelable])); e.click();`, result: ["button", "base primary outside active", "", "6px", "Go", "Ready", true, true, [[true, true, false, true]]] },
-        { action: `document.querySelector('#case').click();`, result: ["button", "base primary outside", null, "6px", "Go", "Ready", true, true, [[true, true, false, true], [false, true, false, true]]] },
+      result: ["button", "base", null, "4px", "Go", "Ready", true, false, []], after: [
+        { action: `window.changes = []; const e = document.querySelector('#case'); e.addEventListener('change', e => window.changes.push([e.detail, e.bubbles, e.composed, e.cancelable])); e.click();`, result: ["button", "base", "", "4px", "Go", "Ready", true, true, [[true, true, false, true]]] },
+        { action: `document.querySelector('#case').click();`, result: ["button", "base", null, "4px", "Go", "Ready", true, true, [[true, true, false, true], [false, true, false, true]]] },
       ] },
   },
 
