@@ -1619,6 +1619,12 @@ type ChildKind = readonly [
   resolve: (given: Record<string, unknown>) => Record<string, unknown>,
   slots: ChildSlotNames,
 ]
+interface PresetProjection {
+  readonly component: unknown
+  readonly props: Record<string, unknown>
+  readonly slots: Slots
+}
+type Preset = (given: Record<string, unknown>, slots: Slots) => PresetProjection
 /**
  * An `as` list entry's child: its latest vnode and resolved props, which outlet places each plain slot,
  * and a version that tells the other outlets when that outlet goes.
@@ -1636,6 +1642,7 @@ interface ChildRecord {
   props: Record<string, unknown>
   entry: object
   read(): VNode
+  presetSlots?: Slots | undefined
   /** A wrapped child's place in the list. */
   at?: number
 }
@@ -1754,6 +1761,30 @@ const givenProps = (node: VNode): Record<string, unknown> => {
   for (const key in node.props) given[camelize(key)] = node.props[key]
   return given
 }
+function acceptedVNode(
+  node: VNode,
+  kinds: ReadonlyMap<unknown, ChildKind>,
+): { kind: ChildKind; props: Record<string, unknown>; slots?: Slots } | undefined {
+  const direct = kinds.get(node.type)
+  if (direct !== undefined) return { kind: direct, props: givenProps(node) }
+  let preset = (node.type as { htmlNextPreset?: Preset }).htmlNextPreset
+  if (preset === undefined) return undefined
+  let type: unknown = node.type
+  let props = givenProps(node)
+  let slots = (node.children as Slots | null) ?? {}
+  const visited = new Set<unknown>()
+  while (preset !== undefined && !visited.has(type)) {
+    visited.add(type)
+    const step = preset(props, slots)
+    type = step.component
+    props = step.props
+    slots = step.slots
+    const kind = kinds.get(type)
+    if (kind !== undefined) return { kind, props, slots }
+    preset = (type as { htmlNextPreset?: Preset } | undefined)?.htmlNextPreset
+  }
+  return undefined
+}
 const nodeRoot = (entry: object): Node | null => {
   const record = childRecords.get(entry)!
   return record.root?.value ?? record.node.el as Node | null
@@ -1789,8 +1820,8 @@ export function useChildEntry(
  * converted consumer, an SFC template or a render function alike, so it is complete on the first render,
  * on the server too; the second value is those vnodes, which the slot's outlet renders (`ChildNodes`),
  * so each entry knows its child's instance. A keyed child is known by its key, as Vue's diff knows it.
- * Plain elements, text and presets are left out with a warning, and a preset's root does not join the
- * list. Any other component is the consumer's to render, and an accepted child it renders joins the list
+ * Plain elements and text are left out with a warning. A preset contributes the first accepted stage
+ * of its lineage, while the outlet renders the original preset. Other components may join the list
  * as it sets up (`useChildEntry`): as the outlet first renders, after the children rendered before it, and
  * after that by the document order of the children's roots, which a MutationObserver on the roots' parents
  * keeps current through a keyed move. On the server content after the outlet reads the list complete.
@@ -1799,7 +1830,6 @@ export function useChildEntry(
 export function useChildList<List>(
   slot: string,
   accepted: readonly ChildKind[],
-  presets: Record<string, string>,
   prefix: string,
   named: string,
   listed: string,
@@ -1889,14 +1919,20 @@ export function useChildList<List>(
         if (!isVNode(child)) return
         const node = child as VNode
         const at = path + '/' + (node.key == null ? index : '~' + id(node.key))
-        const kind = kinds.get(node.type)
-        if (kind !== undefined) {
+        const accepted = typeof node.type === 'object' || typeof node.type === 'function'
+          ? acceptedVNode(node, kinds)
+          : undefined
+        if (accepted !== undefined) {
+          const { kind, props, slots } = accepted
           let record = records.get(at)
-          if (record === undefined || record.tag !== kind[1]) record = newRecord(kind, node)
+          if (record === undefined || record.tag !== kind[1] || record.node.type !== node.type) {
+            record = newRecord(kind, node)
+          }
           record.node = node
           vnodeRecords.set(node, record)
           if (node.props !== null) vnodeRecords.set(node.props, record)
-          record.props = kind[2](givenProps(node))
+          record.props = kind[2](props)
+          record.presetSlots = slots
           next.set(at, record)
           entries.push(record.entry)
         } else if (node.type === Comment) {
@@ -1925,18 +1961,12 @@ export function useChildList<List>(
               },
             } as never
           }
-        } else {
-          const tag = tagOf(node.type)
-          if (typeof node.type === 'string') {
-            omitted.add(node)
-            leftOut(tag, named + ' accepts ' + listed + '; this `<' + tag + '>` is left out.')
-          } else if (presets[tag] !== undefined) {
-            leftOut(
-              tag,
-              '`<' + tag + '>` is a preset of `' + presets[tag] + '`, which ' + named
-                + ' accepts; a preset among accepted children is not supported yet, so it is left out.',
-            )
-          }
+        } else if (typeof node.type === 'string') {
+          omitted.add(node)
+          leftOut(
+            node.type,
+            named + ' accepts ' + listed + '; this `<' + node.type + '>` is left out.',
+          )
         }
       })
     void source.value
@@ -1971,18 +2001,25 @@ export function useChildList<List>(
       parent: inject<ChildOwner | undefined>(ACCEPTING, undefined),
       add(child, isNearest) {
         const top = outletChild(child)
+        if (isNearest) {
+          const kind = kinds.get(child.type)!
+          const record = vnodeRecords.get(top.vnode)
+            ?? (top.vnode.props === null ? undefined : vnodeRecords.get(top.vnode.props))
+            ?? [...records.values()].find(entry =>
+              entry.node.type === top.type && entry.node.key === top.vnode.key
+              && (entry.node.component == null || entry.node.component.isUnmounted)
+            )
+          if (record !== undefined) {
+            if (record.tag !== kind[1]) return undefined
+            placed++
+            record.node = top.vnode
+            return record
+          }
+        }
         if (isNearest && top === child) {
           placed++
-          const record = vnodeRecords.get(child.vnode)
-            ?? (child.vnode.props === null ? undefined : vnodeRecords.get(child.vnode.props))
-            ?? [...records.values()].find(record =>
-              record.node.type === child.type && record.node.key === child.vnode.key
-              && (record.node.component == null || record.node.component.isUnmounted)
-            )
-          if (record !== undefined) record.node = child.vnode
-          return record
+          return undefined
         }
-        if (isNearest && presets[tagOf(top.type)] !== undefined) return
         const record = newRecord(kinds.get(child.type)!, child.vnode)
         const update = (): void => {
           record.node = child.vnode
@@ -2034,12 +2071,6 @@ export function useChildList<List>(
   ]
 }
 
-/** A component type's tag, as a warning names it. */
-const tagOf = (type: unknown): string =>
-  typeof type === 'string'
-    ? type
-    : ((type as { __name?: string; name?: string }).__name ?? (type as { name?: string }).name
-      ?? 'component').replace(/\B([A-Z])/g, '-$1').toLowerCase()
 /** The ancestor of an instance, or itself, that its nearest `ChildNodes` outlet renders, seen through keyed boundaries. */
 const outletChild = (instance: ComponentInternalInstance): ComponentInternalInstance => {
   let top = instance
@@ -2095,7 +2126,7 @@ const ChildPlacement = /* @__PURE__ */ defineComponent({
         )
         return fallback()
       }
-      const given = node.children as Slots | null
+      const given = record.presetSlots ?? node.children as Slots | null
       const slot = given?.[slotKey(name)]
       const withProps = scoped.includes(name) || Object.keys(props.given).length > 0
       // The child's `<template slot>` renders afresh at every outlet. Vue's own idiom for a slot that
