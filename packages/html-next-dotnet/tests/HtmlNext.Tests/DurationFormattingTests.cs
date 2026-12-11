@@ -8,18 +8,18 @@ namespace HtmlNext.Tests;
 
 public sealed class DurationFormattingTests
 {
-    [DllImport("/usr/lib/libicucore.A.dylib", EntryPoint = "u_getVersion", CallingConvention = CallingConvention.Cdecl)]
-    private static extern void GetMacIcuVersion([Out] byte[] version);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void NativeVersion([Out] byte[] version);
-    private static string? Platform()
+
+    private static bool TryGetPlatformExpected(JsonElement platforms, out JsonElement expected)
     {
-        var version = new byte[4];
-        if (OperatingSystem.IsMacOS()) { GetMacIcuVersion(version); return $"macos-icu-{version[0]}.{version[1]}"; }
-        if (!OperatingSystem.IsLinux() || !NativeLibrary.TryLoad("libicuuc.so.74", out var library)) return null;
+        if (OperatingSystem.IsMacOS()) return MacIcuFixtureProfile.TryGetExpected(platforms, out expected);
+        expected = default;
+        if (!OperatingSystem.IsLinux() || !NativeLibrary.TryLoad("libicuuc.so.74", out var library)) return false;
         try
         {
+            var version = new byte[4];
             Marshal.GetDelegateForFunctionPointer<NativeVersion>(NativeLibrary.GetExport(library, "u_getVersion_74"))(version);
-            return $"linux-icu-{version[0]}.{version[1]}";
+            return platforms.TryGetProperty($"linux-icu-{version[0]}.{version[1]}", out expected);
         }
         finally { NativeLibrary.Free(library); }
     }
@@ -44,7 +44,7 @@ public sealed class DurationFormattingTests
         var template = HtmlNextCompiler.Compile("<template component=\"x-duration\">" + declarations + body + "</template>", name);
         var input = new Dictionary<string, object?> { ["value"] = fixture.GetProperty("value") };
         var value = fixture.GetProperty("expected");
-        if (Platform() is { } key && fixture.TryGetProperty("platformExpected", out var platforms) && platforms.TryGetProperty(key, out var platform)) value = platform;
+        if (fixture.TryGetProperty("platformExpected", out var platforms) && TryGetPlatformExpected(platforms, out var platform)) value = platform;
         var expectedElement = new XElement("output", new XText(""));
         if (value.ValueKind != JsonValueKind.Null)
         {

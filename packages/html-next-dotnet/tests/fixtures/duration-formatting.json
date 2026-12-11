@@ -5459,7 +5459,8 @@
     "locale": "ar-EG",
     "expected": "١ سنة وشهران و٣ أ و٤ ي و٥ س و٦ د و٧ ث و١٢٣ ملي ث و٤٥٦ م.ث. و٧٨٩ ن.ث.",
     "platformExpected": {
-      "macos-icu-78.1": "١سنة ٢شهر ٣أسبوع ٤ ي ٥س ٦د ٧ث ١٢٣مللي ث. ٤٥٦ م.ث. ٧٨٩ ن.ث."
+      "macos-icu-78.1-26B123": "١سنة ٢شهر ٣أسبوع ٤ ي ٥س ٦د ٧ث ١٢٣مللي ث. ٤٥٦ م.ث. ٧٨٩ ن.ث.",
+      "macos-icu-78.1-25G332": "١سنة ٢شهر ٣أسبوع ٤يوم ٥س ٦د ٧ث ١٢٣مللي ث. ٤٥٦ م.ث. ٧٨٩ ن.ث."
     }
   },
   {
@@ -5662,7 +5663,7 @@
       }
     ],
     "platformExpected": {
-      "macos-icu-78.1": [
+      "macos-icu-78.1-26B123": [
         {
           "type": "integer",
           "value": "١",
@@ -5718,6 +5719,154 @@
         {
           "type": "unit",
           "value": "ي",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٥",
+          "unit": "hour"
+        },
+        {
+          "type": "unit",
+          "value": "س",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٦",
+          "unit": "minute"
+        },
+        {
+          "type": "unit",
+          "value": "د",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٧",
+          "unit": "second"
+        },
+        {
+          "type": "unit",
+          "value": "ث",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "١٢٣",
+          "unit": "millisecond"
+        },
+        {
+          "type": "unit",
+          "value": "مللي ث.",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٤٥٦",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "microsecond"
+        },
+        {
+          "type": "unit",
+          "value": "م.ث.",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٧٨٩",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "unit",
+          "value": "ن.ث.",
+          "unit": "nanosecond"
+        }
+      ],
+      "macos-icu-78.1-25G332": [
+        {
+          "type": "integer",
+          "value": "١",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "سنة",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٢",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "شهر",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٣",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "أسبوع",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "integer",
+          "value": "٤",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "يوم",
           "unit": "day"
         },
         {
