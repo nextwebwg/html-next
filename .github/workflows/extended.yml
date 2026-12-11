@@ -12,21 +12,50 @@ concurrency:
 
 jobs:
   verify:
-    name: ${{ matrix.os }} Node ${{ matrix.node }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/matthew-dean/html-next-windows-portability-diagnostic'
+    name: Windows Node ${{ matrix.node }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ["22.22.2", "24"]
-    runs-on: ${{ fromJSON(startsWith(matrix.os, 'ubuntu-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || format('["{0}"]', matrix.os)) }}
+        node: ["22.22.2", "24.15.0"]
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm install --global --ignore-scripts --force corepack@0.34.0
       - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm verify:pr
+      - name: Record revisions, toolchain and runner paths
+        run: |
+          git rev-parse HEAD
+          node --version
+          npm --version
+          corepack --version
+          pnpm --version
+          node -e "console.log(JSON.stringify({platform:process.platform, arch:process.arch, node:process.execPath, workspace:process.cwd(), temp:require('node:os').tmpdir()}))"
+      - name: Frozen workspace install
+        run: pnpm install --frozen-lockfile
+      - name: Build local packages
+        id: build
+        run: pnpm build
+      - name: Test all eight files from the original Windows failures
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose
+          packages/html-next/tests/component-registry.test.ts
+          packages/html-next/tests/host-types.test.ts
+          packages/html-next/tests/vanilla-types.test.ts
+          packages/html-next/tests/vue-props.test.ts
+          packages/html-next-converter/tests/react-composition-types.test.ts
+          packages/html-next-converter/tests/request-types.test.ts
+          packages/html-next-unplugin/tests/angular-framework.test.ts
+          packages/html-next-unplugin/tests/framework.test.ts
+      - name: Smoke installed absolute-path CLIs and emitted files
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          pnpm exec vitest run --config vitest.package.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose
+          tests/package.test.ts -t "installs the source adapter and prepares React types through the consumer Vite config"
