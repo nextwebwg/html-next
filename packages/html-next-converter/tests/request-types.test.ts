@@ -13,8 +13,9 @@ import { convertComponents } from "../src/index.js";
 
 const run = promisify(execFile);
 const modules = fileURLToPath(new URL("../node_modules", import.meta.url));
-const tsc = join(modules, ".bin/tsc");
-const vueTsc = createRequire(new URL("../package.json", import.meta.url)).resolve("vue-tsc/bin/vue-tsc.js");
+const require = createRequire(import.meta.url);
+const tsc = require.resolve("typescript/bin/tsc");
+const vueTsc = require.resolve("vue-tsc/bin/vue-tsc.js");
 const svelteCheck = createRequire(new URL("../../html-next-unplugin/package.json", import.meta.url)).resolve("svelte-check/bin/svelte-check");
 // The generated runtime re-exports RequestEvent from the request steps, which typecheck on their own.
 const requestSteps = fileURLToPath(new URL("../../html-next/src/requests.ts", import.meta.url));
@@ -31,7 +32,10 @@ async function expectTypes(check: () => Promise<unknown>, write: (contents: stri
   for (const [name, contents, expected] of cases) {
     await write(contents);
     if (expected === undefined) {
-      try { await check(); } catch (error) { assert.fail(`${name}: ${(error as { stdout: string }).stdout}`); }
+      try { await check(); } catch (error) {
+        const failure = error as { stdout?: string; stderr?: string; message?: string };
+        assert.fail(`${name}: ${failure.stdout || failure.stderr || failure.message || String(error)}`);
+      }
     } else {
       await assert.rejects(check(), (error: unknown) => {
         assert.match((error as { stdout: string }).stdout, expected, name);
@@ -53,7 +57,7 @@ it("types each request's function prop, event form, and request event from its d
 
     // React: the function prop answers with the declared answer, null, or a promise of either.
     await writeFile(join(directory, "tsconfig.react.json"), JSON.stringify({ compilerOptions: { ...compilerOptions, jsx: "react-jsx" }, files: ["consumer.tsx"] }));
-    await expectTypes(() => run(tsc, ["-p", join(directory, "tsconfig.react.json")], { cwd: directory }),
+    await expectTypes(() => run(process.execPath, [tsc, "-p", join(directory, "tsconfig.react.json")], { cwd: directory }),
       (contents) => writeFile(join(directory, "consumer.tsx"), `import UiEditor from "./react/react/UiEditor";\n${contents}\n`), [
         ["answers", `void [<UiEditor mentionQuery={async ({ query }, { signal, progress }) => { void signal; progress(1, 1); return [{ id: query, label: query }]; }} />,
   <UiEditor mentionQuery={() => null} extensions={() => [{ any: "extension" }]} />,
@@ -87,7 +91,7 @@ it("types each request's function prop, event form, and request event from its d
     await writeFile(join(directory, "vanilla/UiEditor.d.ts"), generateComponent(definition).find((artifact) => artifact.path === "vanilla/UiEditor.d.ts")!.content);
     await writeFile(join(directory, "tsconfig.vanilla.json"), JSON.stringify({ compilerOptions: { ...compilerOptions,
       paths: { "@nextwebwg/html-next/generated-runtime": [requestSteps] } }, files: ["consumer.ts"] }));
-    await expectTypes(() => run(tsc, ["-p", join(directory, "tsconfig.vanilla.json")], { cwd: directory }),
+    await expectTypes(() => run(process.execPath, [tsc, "-p", join(directory, "tsconfig.vanilla.json")], { cwd: directory }),
       (contents) => writeFile(join(directory, "consumer.ts"), `import type { UiEditorElement } from "./vanilla/UiEditor";\ndeclare const element: UiEditorElement;\n${contents}\n`), [
         ["answers", `element.addEventListener("mention-query", (event) => event.respondWith([{ id: event.detail.query, label: "" }]));`],
         ["wrong answer", `element.addEventListener("mention-query", (event) => event.respondWith([{ id: 1 }]));`, /number|label/],

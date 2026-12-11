@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -338,12 +338,25 @@ process.stdout.write("ok");
     const manifest = JSON.parse(readFileSync(join(consumer, "package.json"), "utf8")) as { dependencies: Record<string, string> };
     manifest.dependencies["@example/source-controls"] = "1.0.0";
     writeFileSync(join(consumer, "package.json"), JSON.stringify(manifest));
-    writeFileSync(join(consumer, "vite.config.mjs"), `import htmlNext from "@nextwebwg/html-next-unplugin/vite"; import react from "@vitejs/plugin-react"; export default { plugins: [htmlNext({ target: "react" }), react()] };`);
-    runBin(consumer, "html-next-sync");
+    const absoluteConsumer = realpathSync(consumer);
+    const local = join(absoluteConsumer, "src/absolute label.html");
+    writeFileSync(local, '<template component="ui-absolute-label" status="early" summary="Absolute path label."><defs><prop name="label" type="string" required>Label.</prop></defs><output $value="$label"></output></template>');
+    const output = join(absoluteConsumer, "absolute output");
+    const nativeCli = join(absoluteConsumer, "node_modules/@nextwebwg/html-next/dist/cli.js");
+    execFileSync(process.execPath, [nativeCli, "build", local, "--out-dir", output, "--target", "vanilla"], { cwd: absoluteConsumer });
+    expect(readFileSync(join(output, "vanilla/UiAbsoluteLabel.js"), "utf8")).toContain("createUiAbsoluteLabel");
+    const nativeManifest = JSON.parse(readFileSync(join(output, "html.manifest.json"), "utf8"));
+    expect(nativeManifest.components).toEqual([expect.objectContaining({
+      source: "src/absolute label.html", artifacts: expect.arrayContaining(["vanilla/UiAbsoluteLabel.js"]),
+    })]);
+    writeFileSync(join(consumer, "vite.config.mjs"), `import htmlNext from "@nextwebwg/html-next-unplugin/vite"; import react from "@vitejs/plugin-react"; export default { plugins: [htmlNext({ target: "react", entries: [${JSON.stringify(local)}] }), react()] };`);
+    const syncCli = join(absoluteConsumer, "node_modules/@nextwebwg/html-next-unplugin/dist/cli.js");
+    execFileSync(process.execPath, [syncCli], { cwd: absoluteConsumer });
     expect(readFileSync(join(consumer, "src/html-next.d.ts"), "utf8")).toContain('declare module "@example/source-controls"');
-    writeFileSync(join(consumer, "src/main.tsx"), 'import { UiLabel } from "@example/source-controls"; export const label = <UiLabel label="Ready" />;');
+    expect(readFileSync(join(consumer, "src/absolute label.d.html.ts"), "utf8")).toMatch(/\.html-next\/react\/app\/types\/resource-entries\//);
+    writeFileSync(join(consumer, "src/main.tsx"), 'import { UiLabel } from "@example/source-controls"; import { UiAbsoluteLabel } from "./absolute label.html"; export const label = <><UiLabel label="Ready" /><UiAbsoluteLabel label="Local" /></>;');
     writeFileSync(join(consumer, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, noEmit: true,
-      skipLibCheck: false, module: "ESNext", moduleResolution: "Bundler", target: "ES2022", jsx: "react-jsx" }, include: ["src"] }));
+      skipLibCheck: false, module: "ESNext", moduleResolution: "Bundler", target: "ES2022", jsx: "react-jsx", allowArbitraryExtensions: true }, include: ["src"] }));
     const tsc = join(consumer, "node_modules/typescript/bin/tsc");
     execFileSync(process.execPath, [tsc, "-p", "tsconfig.json"], { cwd: consumer, encoding: "utf8" });
     writeFileSync(join(consumer, "check-api.ts"), 'import { checkHtmlNext, formatCheckDiagnostic, type HtmlNextCheckDiagnostic } from "@nextwebwg/html-next-unplugin"; export const check = () => checkHtmlNext({ target: "react", mode: "library", entries: ["controls.html"] }); export const format = (diagnostic: HtmlNextCheckDiagnostic) => formatCheckDiagnostic(diagnostic);');

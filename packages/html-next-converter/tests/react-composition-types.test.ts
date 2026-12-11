@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { it } from "vitest";
 import { convertComponents } from "../src/index.js";
@@ -12,7 +13,7 @@ const run = promisify(execFile);
 it("typechecks recursive compositions, selected props and native attribute forwarding", async () => {
   const directory = await mkdtemp(join(tmpdir(), "html-next-react-composition-"));
   try {
-    await symlink(new URL("../node_modules", import.meta.url).pathname, join(directory, "node_modules"), "dir");
+    await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), join(directory, "node_modules"), "dir");
     const definitions = {
       "leaf.html": `<template component="x-leaf"><defs><prop name="depth" type="integer" default="0">Remaining nested levels.</prop></defs>
         <div><x-leaf $if="$depth > 0" from:depth="$depth - 1"></x-leaf></div></template>`,
@@ -38,7 +39,8 @@ it("typechecks recursive compositions, selected props and native attribute forwa
     await writeFile(join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: {
       target: "ES2022", module: "ESNext", moduleResolution: "Bundler", strict: true, skipLibCheck: true, jsx: "react-jsx", noEmit: true, allowImportingTsExtensions: true,
     }, include: ["**/*.ts", "**/*.tsx"] }));
-    const { stderr } = await run(process.execPath, [new URL("../node_modules/typescript/bin/tsc", import.meta.url).pathname, "-p", directory]).catch(error => { throw new Error(error.stdout || error.stderr || error.message); });
+    const tsc = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
+    const { stderr } = await run(process.execPath, [tsc, "-p", directory]).catch(error => { throw new Error(error.stdout || error.stderr || error.message); });
     assert.equal(stderr, "");
   } finally { await rm(directory, { recursive: true, force: true }); }
 }, 30_000);

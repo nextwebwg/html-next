@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript-compiler";
 import { afterAll, beforeAll, describe, it } from "vitest";
@@ -117,7 +117,7 @@ function typeErrors(file: string, source: string): string[] {
   };
   const host = ts.createCompilerHost(options);
   const read = host.readFile;
-  host.readFile = (name) => name === path ? source : read(name);
+  host.readFile = (name) => normalize(name) === path ? source : read(name);
   return ts.getPreEmitDiagnostics(ts.createProgram([path], options, host))
     .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
     .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));

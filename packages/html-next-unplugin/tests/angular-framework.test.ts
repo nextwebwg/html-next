@@ -307,10 +307,14 @@ it("preserves authored TypeScript side-effect imports in Angular production bund
   const outputs = (Array.isArray(result) ? result : [result]).flatMap(bundle => "output" in bundle ? bundle.output : []);
   const entry = outputs.find(chunk => chunk.type === "chunk" && chunk.isEntry);
   assert.ok(entry?.type === "chunk");
+  const entryPath = join(root, "production", entry.fileName);
+  await run(process.execPath, ["--check", entryPath]).catch((error: { stderr?: string }) => {
+    assert.fail(error.stderr || String(error));
+  });
   // Import the actual production entry, whether its controller is bundled or split.
   await import("@angular/compiler");
   try {
-    await import(pathToFileURL(join(root, "production", entry.fileName)).href);
+    await import(pathToFileURL(entryPath).href);
     assert.equal(Reflect.get(globalThis, "angularSideEffect"), "kept");
   } finally { Reflect.deleteProperty(globalThis, "angularSideEffect"); }
 }, 60_000);

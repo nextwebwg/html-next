@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
 
 import { build } from "esbuild";
@@ -9,7 +10,7 @@ import { parseTypedValue, parseTypeExpression } from "../src/type-system.js";
 
 async function generatedChecker(): Promise<(value: unknown, type: ReturnType<typeof parseTypeExpression>, required: boolean, name: string, pattern?: string) => unknown> {
   const bundle = await build({
-    stdin: { contents: vuePropsArtifact().content, loader: "ts", resolveDir: new URL("../src", import.meta.url).pathname },
+    stdin: { contents: vuePropsArtifact().content, loader: "ts", resolveDir: fileURLToPath(new URL("../src", import.meta.url)) },
     bundle: true, write: false, platform: "node", format: "esm",
   });
   const code = bundle.outputFiles[0]!.text;
@@ -19,7 +20,7 @@ async function generatedChecker(): Promise<(value: unknown, type: ReturnType<typ
 
 async function generatedModule(): Promise<Record<string, any>> {
   const bundle = await build({
-    stdin: { contents: vuePropsArtifact().content, loader: "ts", resolveDir: new URL("../src", import.meta.url).pathname },
+    stdin: { contents: vuePropsArtifact().content, loader: "ts", resolveDir: fileURLToPath(new URL("../src", import.meta.url)) },
     bundle: true, write: false, platform: "node", format: "esm",
   });
   return import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0]!.text).toString("base64")}`);

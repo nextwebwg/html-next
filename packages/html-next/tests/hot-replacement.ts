@@ -1,3 +1,4 @@
+import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
@@ -165,8 +166,9 @@ export async function hotReplacementFiles(delegated = false): Promise<Record<str
       export const probe = ${runDelegatedReplacement.toString()};
       export const run = (replace, focusOwned) => probe(componentRegistry, generatedHost, replace, focusOwned);` : scenario,
   };
+  const outdir = resolve("out");
   const result = await build({
-    entryPoints: ["first.js", "second.js", "scenario.js"], outdir: "/out", entryNames: "[name]", splitting: true,
+    entryPoints: ["first.js", "second.js", "scenario.js"], outdir, entryNames: "[name]", splitting: true,
     bundle: true, format: "esm", write: false, platform: "browser", target: ["es2022"],
     alias: { "@nextwebwg/html-next/generated-runtime": `${source}generated-runtime.ts` },
     plugins: [{ name: "modules", setup(builder) {
@@ -179,7 +181,7 @@ export async function hotReplacementFiles(delegated = false): Promise<Record<str
       builder.onLoad({ filter: /.*/, namespace: "modules" }, (args) => ({ contents: modules[args.path]!, loader: "js", resolveDir: source }));
     } }],
   });
-  return Object.fromEntries(result.outputFiles.map((file) => [file.path.slice("/out".length), file.text]));
+  return Object.fromEntries(result.outputFiles.map((file) => [relative(outdir, file.path), file.text]));
 }
 
 /** What `run` reports when the replacement keeps state, props, attributes, slotted children and bindings. */
