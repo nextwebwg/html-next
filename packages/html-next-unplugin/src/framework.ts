@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { convertComponents, type FrameworkTarget } from "@nextwebwg/html-next-converter";
 import ts from "typescript";
@@ -513,7 +513,7 @@ export function frameworkVitePlugin(options: FrameworkPluginOptions): Plugin {
       if (resolveOptions.isEntry || importer === undefined || !id.endsWith(".html") || id.includes("?")) return null;
       const resolved = await this.resolve(id, importer, { ...resolveOptions, skipSelf: true });
       if (resolved === null || !isAbsolute(resolved.id)) return null;
-      const entry = await compiler.localResource(resolved.id);
+      const entry = await compiler.localResource(normalize(resolved.id));
       for (const source of compiler.sources) this.addWatchFile(source);
       server?.watcher.add([...compiler.sources]);
       return entry;
@@ -523,9 +523,11 @@ export function frameworkVitePlugin(options: FrameworkPluginOptions): Plugin {
       const rewritten = await imports.rewrite(code, id);
       if (rewritten !== undefined) return rewritten;
       if (linkAngular !== undefined && code.includes("ɵɵngDeclare")) return linkAngular(code, id);
-      const compiled = compiler.compiledModules.get(id.split("?")[0]!);
+      // Vite IDs use forward slashes. The compiler indexes files by native paths.
+      const file = normalize(id.split("?")[0]!);
+      const compiled = compiler.compiledModules.get(file);
       if (compiled !== undefined) return { code: await readFile(compiled, "utf8"), map: null,
-        ...(compiler.componentArtifacts.has(id.split("?")[0]!) ? { moduleSideEffects: false } : {}) };
+        ...(compiler.componentArtifacts.has(file) ? { moduleSideEffects: false } : {}) };
       if (!((options.target === "react" || options.target === "preact") && id.endsWith(".tsx") || options.target === "svelte" && id.endsWith(".svelte")) ||
         !slash(id).includes(`/node_modules/.html-next/${options.target}/`)) return null;
       // A component has no import-time effect of its own. Its CSS must disappear with an unused export.

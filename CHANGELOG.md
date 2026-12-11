@@ -2,6 +2,8 @@
 
 ## 1.0.0-alpha.96
 
+- Resolve local Vite component imports and Angular AOT output on Windows using native filesystem paths.
+
 - Give fresh compiled native presets their caller attributes before the delegate checks its initial props.
 
 - Check dependent prop bindings against the effective forwarded selector in live, server-rendered and compiled native components.
