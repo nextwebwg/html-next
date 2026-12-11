@@ -3,6 +3,7 @@
 ## 1.0.0-alpha.96
 
 - Resolve local Vite component imports and Angular AOT output on Windows using native filesystem paths.
+- Keep local HTML imports and type declarations in the shared application graph when Windows uses a short directory path.
 
 - Give fresh compiled native presets their caller attributes before the delegate checks its initial props.
 

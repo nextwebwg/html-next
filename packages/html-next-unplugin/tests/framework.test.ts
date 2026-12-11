@@ -312,6 +312,43 @@ for (const target of ["vue", "react"] as const) it(`${target} supports named loc
   } finally { await server.close(); }
 }, 60_000);
 
+it("shares the application entry and declaration for an aliased source directory", async () => {
+  const { root, library } = await fixture();
+  const canonicalRoot = await realpath(root);
+  const alias = `${canonicalRoot}-alias`;
+  await symlink(canonicalRoot, alias, process.platform === "win32" ? "junction" : "dir");
+  temporary.push(alias);
+  const source = join(alias, "src", "controls.html");
+  await writeFile(source, await readFile(join(library, "controls.html"), "utf8"));
+  await mkdir(join(canonicalRoot, ".components"));
+  await writeFile(join(canonicalRoot, ".components", "hidden.html"),
+    '<template component="ui-hidden" status="early" summary="Hidden."><span>Hidden</span></template>');
+
+  await syncHtmlNext({ target: "react", root: alias, entries: [source] });
+  const declaration = await readFile(join(alias, "src", "controls.d.html.ts"), "utf8");
+  const server = await createServer({
+    root: alias, configFile: false, logLevel: "silent", resolve: { preserveSymlinks: true },
+    plugins: [htmlNext({ target: "react" }), react()],
+  });
+  try {
+    const raw = await server.pluginContainer.resolveId("./controls.html?raw", join(alias, "src", "main.ts"));
+    assert.equal(normalizePath(raw!.id), `${normalizePath(source)}?raw`);
+    const [aliased, canonical] = await Promise.all([
+      server.pluginContainer.resolveId("./controls.html", join(alias, "src", "main.ts")),
+      server.pluginContainer.resolveId("./controls.html", join(canonicalRoot, "src", "main.ts")),
+    ]);
+    const appEntry = normalizePath(canonical!.id);
+    assert.match(appEntry, /\/\.html-next\/react\/app\/resource-entries\/[^/]+\.ts$/);
+    assert.deepEqual({
+      module: normalizePath(aliased!.id), declaration: declaration.match(/from "([^"]+)"/)?.[1],
+    }, {
+      module: appEntry, declaration: `../node_modules/.html-next/react/app/types/resource-entries/${basename(appEntry, ".ts")}`,
+    });
+    const standalone = await server.pluginContainer.resolveId("../.components/hidden.html", join(alias, "src", "main.ts"));
+    assert.match(normalizePath(standalone!.id), /\/\.html-next\/react\/[a-f0-9]{20}\/resources\//);
+  } finally { await server.close(); }
+}, 60_000);
+
 it("converts the app's components as one graph, publishing the state another file reads", async () => {
   const { root } = await fixture();
   await writeFile(join(root, "src", "steps.html"), `<template component="x-steps" status="early" summary="Steps."><defs>

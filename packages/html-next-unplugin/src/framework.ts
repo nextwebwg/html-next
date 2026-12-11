@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { convertComponents, type FrameworkTarget } from "@nextwebwg/html-next-converter";
 import ts from "typescript";
@@ -406,7 +406,15 @@ class FrameworkCompiler {
       ...(this.options.target === "angular" ? { angularConfigFile: this.angularConfigFile } : {}) };
   }
 
-  localResource(source: string): Promise<string> {
+  async localResource(source: string): Promise<string> {
+    const known = this.locals.get(source);
+    if (known !== undefined) return known;
+    if (!this.appSources.has(source)) {
+      // Discovery walks the real app root. Match directory aliases without following standalone file links.
+      const directory = dirname(source);
+      const appSource = resolve(await realpath(directory).catch(() => directory), basename(source));
+      if (this.appSources.has(appSource)) source = appSource;
+    }
     let result = this.locals.get(source);
     if (result === undefined) {
       result = this.convertLocalResource(source);
