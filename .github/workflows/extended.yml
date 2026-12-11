@@ -12,21 +12,46 @@ concurrency:
 
 jobs:
   verify:
-    name: ${{ matrix.os }} Node ${{ matrix.node }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/matthew-dean/html-next-windows-app-resource-trace'
+    name: Windows app source identity / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ["22.22.2", "24"]
-    runs-on: ${{ fromJSON(startsWith(matrix.os, 'ubuntu-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || format('["{0}"]', matrix.os)) }}
+        node: ["22.22.2", "24.15.0"]
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm install --global --ignore-scripts --force corepack@0.34.0
       - run: corepack enable
+      - name: Record exact input and toolchain
+        run: |
+          git rev-parse HEAD
+          node --version
+          npm --version
+          corepack --version
+          pnpm --version
       - run: pnpm install --frozen-lockfile
-      - run: pnpm verify:pr
+      - name: Build the public-alpha-based workspace
+        id: build
+        run: pnpm build
+      - name: Trace resolved and discovered app paths
+        env:
+          HTMLNEXT_TRACE_APP_PATHS: "1"
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose --disableConsoleIntercept
+          packages/html-next-unplugin/tests/framework.test.ts packages/html-next-unplugin/tests/angular-framework.test.ts
+          -t "supports named local HTML imports and TypeScript sidecars|shares the application entry and declaration for an aliased source directory|prepares concurrent framework consumers of the same source cache|preserves authored TypeScript side-effect imports in Angular production bundles"
+      - name: Trace installed sync and its app declaration sidecar
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          HTMLNEXT_TRACE_APP_PATHS: "1"
+        run: >-
+          pnpm exec vitest run --config vitest.package.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose --disableConsoleIntercept
+          tests/package.test.ts -t "installs the source adapter and prepares React types through the consumer Vite config"
