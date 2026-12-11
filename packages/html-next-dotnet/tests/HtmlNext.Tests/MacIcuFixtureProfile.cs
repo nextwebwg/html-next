@@ -21,8 +21,12 @@ internal static class MacIcuFixtureProfile
     }
 
     internal static bool TryGetExpected(JsonElement platforms, string icu, string? build, out JsonElement expected)
-        => (build is not null && platforms.TryGetProperty($"{icu}-{build}", out expected))
+    {
+        // Both measured hosted builds have identical ICU data for these fixtures.
+        var profileBuild = icu == "macos-icu-78.1" && build == "25G342" ? "25G332" : build;
+        return (profileBuild is not null && platforms.TryGetProperty($"{icu}-{profileBuild}", out expected))
             || platforms.TryGetProperty(icu, out expected);
+    }
 
     private static (string Icu, string? Build) Read()
     {

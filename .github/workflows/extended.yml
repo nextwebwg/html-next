@@ -17,21 +17,25 @@ jobs:
           set -euo pipefail
           git init --quiet .
           git remote add origin https://github.com/nextwebwg/html-next.git
-          GIT_TERMINAL_PROMPT=0 git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+          GIT_TERMINAL_PROMPT=0 git fetch --no-tags --depth=3 origin "$GITHUB_SHA"
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0051efd50174956eba7f83bbe00823a25b222890
-          test "$(git rev-parse HEAD:packages/html-next-dotnet/tests)" = 2ff31c936bb3f980f392137d4169b897316edfc0
+          test "$(git rev-parse HEAD^)" = 9e34efe28a9f39ec07c39fda01d3d19310a965b6
+          test "$(git rev-parse HEAD^^)" = 0051efd50174956eba7f83bbe00823a25b222890
+          test "$(git rev-parse HEAD:packages/html-next-dotnet/tests)" = d4d6378ca877309d69a0f159dc7c6a2528fcdaae
       - name: Verify exact hosted macOS fixtures
         run: |
           set -euo pipefail
           sw_vers
           uname -mrs
           printf 'ImageOS=%s ImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-          if [ "$(sw_vers -buildVersion)" != 25G332 ] || [ "${ImageVersion:-}" != 20261130.0538.1 ]; then
-            printf '%s\n' 'This runner does not match the measured macOS build and image.'
-            exit 1
-          fi
+          case "$(sw_vers -buildVersion):${ImageVersion:-}" in
+            25G332:20261130.0538.1|25G342:20261207.0551.1) ;;
+            *)
+              printf '%s\n' 'This runner does not match either measured macOS build and image pair.'
+              exit 1
+              ;;
+          esac
           dotnet --info
           project=packages/html-next-dotnet/tests/HtmlNext.Tests
           dotnet restore "$project" --locked-mode --source https://api.nuget.org/v3/index.json
