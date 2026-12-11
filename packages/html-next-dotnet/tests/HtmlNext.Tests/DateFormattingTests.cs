@@ -31,8 +31,9 @@ public sealed class DateFormattingTests
         var input = new Dictionary<string, object?> { ["value"] = fixture.GetProperty("value") };
         if (operation == "formatRange") input["end"] = fixture.GetProperty("end");
         var expectedValue = fixture.GetProperty("expected");
-        if (OperatingSystem.IsMacOS() && fixture.TryGetProperty("platformExpected", out var platforms)
-            && MacIcuFixtureProfile.TryGetExpected(platforms, out var platform)) expectedValue = platform;
+        if (fixture.TryGetProperty("platformExpected", out var platforms)
+            && ((OperatingSystem.IsMacOS() && MacIcuFixtureProfile.TryGetExpected(platforms, out var platform))
+                || WindowsIcuFixtureProfile.TryGetExpected(platforms, out platform))) expectedValue = platform;
         var expected = "<output>" + (expectedValue.ValueKind == JsonValueKind.Null ? "" : parts
             ? string.Concat(expectedValue.EnumerateArray().Select(part => "<span>" + part.GetProperty("type").GetString() + ":" + part.GetProperty("value").GetString() + "</span>"))
             : expectedValue.GetString()) + "</output>";

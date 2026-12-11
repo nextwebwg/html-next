@@ -1,6 +1,7 @@
 // Capture the shared adapter's duration records, constructor validation and structured fields.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createFormatValue } from '../../html-next/src/format.ts';
+import windows from './fixtures/windows-icu-platform-data.json' with { type: 'json' };
 const formatValue = createFormatValue();
 const cases = [];
 function add(name, value, options = {}, locale = 'en-US', inputType = 'object', formatter = 'duration') {
@@ -39,5 +40,9 @@ for (const value of ['3661.125s', '-1.25s', '.000001s', '1250ms', '0s', '-0s', '
 }
 const platforms = JSON.parse(readFileSync(new URL('./fixtures/duration-platform-data.json', import.meta.url), 'utf8'));
 for (const item of cases) if (platforms[item.name]) item.platformExpected = platforms[item.name];
+for (const item of cases) if (Object.hasOwn(windows['duration'], item.name)) {
+  item.platformExpected ??= {};
+  item.platformExpected[windows.profile] = windows['duration'][item.name];
+}
 writeFileSync(new URL('./fixtures/duration-formatting.json', import.meta.url), JSON.stringify(cases, null, 2) + '\n');
 console.log(`Captured ${cases.length} duration cases with Node ${process.version}, ICU ${process.versions.icu}`);

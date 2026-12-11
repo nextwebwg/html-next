@@ -1,6 +1,7 @@
 // Capture the supported JavaScript adapter's civil-value and native DateTimeFormat behavior.
 import { writeFileSync } from 'node:fs';
 import { createFormatValue } from '../../html-next/src/format.ts';
+import windows from './fixtures/windows-icu-platform-data.json' with { type: 'json' };
 const formatValue = createFormatValue();
 const cases = [];
 function add(name, value, inputType, formatter, options = {}, locale = 'en-US', operation = 'format', end) {
@@ -81,6 +82,10 @@ for (const item of cases) {
     continue;
   }
   if (native !== undefined) item.platformExpected = { 'macos-icu-78.1': native };
+}
+for (const item of cases) if (Object.hasOwn(windows['date'], item.name)) {
+  item.platformExpected ??= {};
+  item.platformExpected[windows.profile] = windows['date'][item.name];
 }
 writeFileSync(new URL('./fixtures/date-formatting.json', import.meta.url), JSON.stringify(cases, null, 2) + '\n');
 console.log(`Captured ${cases.length} date cases with Node ${process.version}, ICU ${process.versions.icu}`);

@@ -1,6 +1,7 @@
 // Capture display-name fallback and precision-sensitive plural behavior through the shared adapter.
 import { writeFileSync } from 'node:fs';
 import { createFormatValue } from '../../html-next/src/format.ts';
+import windows from './fixtures/windows-icu-platform-data.json' with { type: 'json' };
 const formatValue = createFormatValue();
 const cases = [];
 function add(name, value, formatter, options, locale = 'en-US') {
@@ -38,6 +39,10 @@ for (const item of cases) {
   if (item.name === 'name language zz-US code') item.platformExpected = { 'macos-icu-78.1': 'zz (US)' };
   if (item.name === 'name language und code' || item.name === 'name language und none') item.platformExpected = { 'macos-icu-78.1': 'Root' };
   if (item.name === 'language long standard') item.platformExpected = { 'macos-icu-78.1': 'English (US)' };
+}
+for (const item of cases) if (Object.hasOwn(windows['name-plural'], item.name)) {
+  item.platformExpected ??= {};
+  item.platformExpected[windows.profile] = windows['name-plural'][item.name];
 }
 writeFileSync(new URL('./fixtures/name-plural-formatting.json', import.meta.url), JSON.stringify(cases, null, 2) + '\n');
 console.log(`Captured ${cases.length} name and plural cases with Node ${process.version}, ICU ${process.versions.icu}`);

@@ -36,7 +36,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "American English"
+    "expected": "American English",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "name language en-US none",
@@ -49,7 +52,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "American English"
+    "expected": "American English",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "name language zh-Hant code",
@@ -64,7 +70,8 @@
     "status": "value",
     "expected": "Traditional Chinese",
     "platformExpected": {
-      "macos-icu-78.1": "Chinese, Traditional"
+      "macos-icu-78.1": "Chinese, Traditional",
+      "windows-system-icu-72.1.0.4-cldr42": "Chinese (Traditional)"
     }
   },
   {
@@ -80,7 +87,8 @@
     "status": "value",
     "expected": "Traditional Chinese",
     "platformExpected": {
-      "macos-icu-78.1": "Chinese, Traditional"
+      "macos-icu-78.1": "Chinese, Traditional",
+      "windows-system-icu-72.1.0.4-cldr42": "Chinese (Traditional)"
     }
   },
   {
@@ -94,7 +102,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "Canadian French"
+    "expected": "Canadian French",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "French (Canada)"
+    }
   },
   {
     "name": "name language fr-CA none",
@@ -107,7 +118,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "Canadian French"
+    "expected": "Canadian French",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "French (Canada)"
+    }
   },
   {
     "name": "name language iw code",
@@ -469,7 +483,8 @@
     "status": "value",
     "expected": "English (Myanmar [Burma])",
     "platformExpected": {
-      "macos-icu-78.1": "English (Myanmar)"
+      "macos-icu-78.1": "English (Myanmar)",
+      "windows-system-icu-72.1.0.4-cldr42": "English (Myanmar)"
     }
   },
   {
@@ -485,7 +500,8 @@
     "status": "value",
     "expected": "English (Myanmar [Burma])",
     "platformExpected": {
-      "macos-icu-78.1": "English (Myanmar)"
+      "macos-icu-78.1": "English (Myanmar)",
+      "windows-system-icu-72.1.0.4-cldr42": "English (Myanmar)"
     }
   },
   {
@@ -1103,7 +1119,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "Hijri Calendar (tabular, civil epoch)"
+    "expected": "Hijri Calendar (tabular, civil epoch)",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "Islamic Calendar (tabular, civil epoch)"
+    }
   },
   {
     "name": "name calendar islamic-civil none",
@@ -1116,7 +1135,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "Hijri Calendar (tabular, civil epoch)"
+    "expected": "Hijri Calendar (tabular, civil epoch)",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "Islamic Calendar (tabular, civil epoch)"
+    }
   },
   {
     "name": "name calendar islamicc code",
@@ -1546,7 +1568,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "American English"
+    "expected": "American English",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "language long standard",
@@ -1577,7 +1602,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "US English"
+    "expected": "US English",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "language short standard",
@@ -1591,7 +1619,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "English (US)"
+    "expected": "English (US)",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "language narrow dialect",
@@ -1605,7 +1636,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "US English"
+    "expected": "US English",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "language narrow standard",
@@ -1619,7 +1653,10 @@
     },
     "locale": "en-US",
     "status": "value",
-    "expected": "English (US)"
+    "expected": "English (US)",
+    "platformExpected": {
+      "windows-system-icu-72.1.0.4-cldr42": "English (United States)"
+    }
   },
   {
     "name": "name locale de-DE",

@@ -1,0 +1,523 @@
+{
+  "profile": "windows-system-icu-72.1.0.4-cldr42",
+  "date": {
+    "parts time": [
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "parts datetime-local": [
+      {
+        "type": "month",
+        "value": "Feb"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "day",
+        "value": "29"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "year",
+        "value": "2024"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "parts datetime": [
+      {
+        "type": "month",
+        "value": "Feb"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "day",
+        "value": "29"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "year",
+        "value": "2024"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "civil clock parts long": [
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "civil datetime parts long": [
+      {
+        "type": "month",
+        "value": "February"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "day",
+        "value": "29"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "year",
+        "value": "2024"
+      },
+      {
+        "type": "literal",
+        "value": " at "
+      },
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "civil clock long": "12:34:56 PM",
+    "civil datetime long": "February 29, 2024 at 12:34:56 PM",
+    "civil clock parts full": [
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "civil datetime parts full": [
+      {
+        "type": "month",
+        "value": "February"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "day",
+        "value": "29"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "year",
+        "value": "2024"
+      },
+      {
+        "type": "literal",
+        "value": " at "
+      },
+      {
+        "type": "hour",
+        "value": "12"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "minute",
+        "value": "34"
+      },
+      {
+        "type": "literal",
+        "value": ":"
+      },
+      {
+        "type": "second",
+        "value": "56"
+      },
+      {
+        "type": "literal",
+        "value": " "
+      },
+      {
+        "type": "dayPeriod",
+        "value": "PM"
+      }
+    ],
+    "civil clock full": "12:34:56 PM",
+    "civil datetime full": "February 29, 2024 at 12:34:56 PM"
+  },
+  "duration": {
+    "de-DE narrow format": "1 J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns",
+    "de-DE narrow formatParts": [
+      {
+        "type": "integer",
+        "value": "1",
+        "unit": "year"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "year"
+      },
+      {
+        "type": "unit",
+        "value": "J",
+        "unit": "year"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "2",
+        "unit": "month"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "month"
+      },
+      {
+        "type": "unit",
+        "value": "M",
+        "unit": "month"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "3",
+        "unit": "week"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "week"
+      },
+      {
+        "type": "unit",
+        "value": "W",
+        "unit": "week"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "4",
+        "unit": "day"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "day"
+      },
+      {
+        "type": "unit",
+        "value": "T",
+        "unit": "day"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "5",
+        "unit": "hour"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "hour"
+      },
+      {
+        "type": "unit",
+        "value": "Std.",
+        "unit": "hour"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "6",
+        "unit": "minute"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "minute"
+      },
+      {
+        "type": "unit",
+        "value": "Min.",
+        "unit": "minute"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "7",
+        "unit": "second"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "second"
+      },
+      {
+        "type": "unit",
+        "value": "Sek.",
+        "unit": "second"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "123",
+        "unit": "millisecond"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "millisecond"
+      },
+      {
+        "type": "unit",
+        "value": "ms",
+        "unit": "millisecond"
+      },
+      {
+        "type": "literal",
+        "value": ", "
+      },
+      {
+        "type": "integer",
+        "value": "456",
+        "unit": "microsecond"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "microsecond"
+      },
+      {
+        "type": "unit",
+        "value": "μs",
+        "unit": "microsecond"
+      },
+      {
+        "type": "literal",
+        "value": " und "
+      },
+      {
+        "type": "integer",
+        "value": "789",
+        "unit": "nanosecond"
+      },
+      {
+        "type": "literal",
+        "value": " ",
+        "unit": "nanosecond"
+      },
+      {
+        "type": "unit",
+        "value": "ns",
+        "unit": "nanosecond"
+      }
+    ]
+  },
+  "name-plural": {
+    "name language en-US code": "English (United States)",
+    "name language en-US none": "English (United States)",
+    "name language zh-Hant code": "Chinese (Traditional)",
+    "name language zh-Hant none": "Chinese (Traditional)",
+    "name language fr-CA code": "French (Canada)",
+    "name language fr-CA none": "French (Canada)",
+    "name language en-BU code": "English (Myanmar)",
+    "name language en-BU none": "English (Myanmar)",
+    "name calendar islamic-civil code": "Islamic Calendar (tabular, civil epoch)",
+    "name calendar islamic-civil none": "Islamic Calendar (tabular, civil epoch)",
+    "language long dialect": "English (United States)",
+    "language short dialect": "English (United States)",
+    "language short standard": "English (United States)",
+    "language narrow dialect": "English (United States)",
+    "language narrow standard": "English (United States)"
+  }
+}

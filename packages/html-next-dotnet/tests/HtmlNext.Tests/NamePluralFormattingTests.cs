@@ -24,10 +24,14 @@ public sealed class NamePluralFormattingTests
         var type = fixture.GetProperty("inputType").GetString()!;
         var template = HtmlNextCompiler.Compile("<template component=\"x-name-plural\"><defs><prop name=\"value\" type=\"" + type + "\">Value.</prop></defs><output>{default(" + System.Net.WebUtility.HtmlEncode(expression) + ", 'fallback')}</output></template>", name);
         var expected = fixture.GetProperty("status").GetString() switch { "absent" => "fallback", "invalid" => "", _ => fixture.GetProperty("expected").GetString()! };
-        if (OperatingSystem.IsMacOS() && fixture.TryGetProperty("platformExpected", out var platforms))
+        if (fixture.TryGetProperty("platformExpected", out var platforms))
         {
-            var version = new byte[4]; GetMacIcuVersion(version);
-            if (platforms.TryGetProperty($"macos-icu-{version[0]}.{version[1]}", out var platform)) expected = platform.GetString()!;
+            if (WindowsIcuFixtureProfile.TryGetExpected(platforms, out var windows)) expected = windows.GetString()!;
+            else if (OperatingSystem.IsMacOS())
+            {
+                var version = new byte[4]; GetMacIcuVersion(version);
+                if (platforms.TryGetProperty($"macos-icu-{version[0]}.{version[1]}", out var platform)) expected = platform.GetString()!;
+            }
         }
         var html = new XElement("output", new XText(expected)).ToString(SaveOptions.DisableFormatting);
         var input = new Dictionary<string, object?> { ["value"] = fixture.GetProperty("value") };

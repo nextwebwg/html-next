@@ -1437,7 +1437,8 @@
     "expected": "1 J, 2 M, 3 W, 4 T, 5h, 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns",
     "platformExpected": {
       "macos-icu-78.1": "1J 2M 3W 4d 5h 6min 7s 123ms 456μs 789ns",
-      "linux-icu-74.2": "1 J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns"
+      "linux-icu-74.2": "1 J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns",
+      "windows-system-icu-72.1.0.4-cldr42": "1 J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns"
     }
   },
   {
@@ -1784,6 +1785,194 @@
         }
       ],
       "linux-icu-74.2": [
+        {
+          "type": "integer",
+          "value": "1",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "J",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "2",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "M",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "3",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "W",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "4",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "T",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "5",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "hour"
+        },
+        {
+          "type": "unit",
+          "value": "Std.",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "6",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "minute"
+        },
+        {
+          "type": "unit",
+          "value": "Min.",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "7",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "second"
+        },
+        {
+          "type": "unit",
+          "value": "Sek.",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "123",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "millisecond"
+        },
+        {
+          "type": "unit",
+          "value": "ms",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "456",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "microsecond"
+        },
+        {
+          "type": "unit",
+          "value": "μs",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " und "
+        },
+        {
+          "type": "integer",
+          "value": "789",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "unit",
+          "value": "ns",
+          "unit": "nanosecond"
+        }
+      ],
+      "windows-system-icu-72.1.0.4-cldr42": [
         {
           "type": "integer",
           "value": "1",

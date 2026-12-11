@@ -13,6 +13,7 @@ public sealed class DurationFormattingTests
     private static bool TryGetPlatformExpected(JsonElement platforms, out JsonElement expected)
     {
         if (OperatingSystem.IsMacOS()) return MacIcuFixtureProfile.TryGetExpected(platforms, out expected);
+        if (OperatingSystem.IsWindows()) return WindowsIcuFixtureProfile.TryGetExpected(platforms, out expected);
         expected = default;
         if (!OperatingSystem.IsLinux() || !NativeLibrary.TryLoad("libicuuc.so.74", out var library)) return false;
         try
