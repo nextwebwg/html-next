@@ -449,16 +449,18 @@ class FrameworkCompiler {
     const inputIsAppMember = this.appSources.has(source);
     const known = this.locals.get(source);
     if (known !== undefined) return known;
+    let canonicalDirectory: string | undefined;
     if (!this.appSources.has(source)) {
       // Discovery walks the real app root. Match directory aliases without following standalone file links.
       const directory = dirname(source);
-      const appSource = resolve(await realpath(directory).catch(() => directory), basename(source));
+      canonicalDirectory = await realpath(directory).catch(() => directory);
+      const appSource = resolve(canonicalDirectory, basename(source));
       if (this.appSources.has(appSource)) source = appSource;
     }
     let result = this.locals.get(source);
 
     if (traceFixture(input)) traceAppPath("application-selection", {
-      target: this.options.target, input: pathSpellings(input), source, inputIsAppMember,
+      target: this.options.target, input: pathSpellings(input), source, inputIsAppMember, canonicalDirectory,
       selectedIsAppMember: this.appSources.has(source), alreadyRequested: result !== undefined,
       plannedApplicationEntry: this.appSources.has(source) ? resolve(this.appCache, "resource-entries", `${identity(source)}.ts`) : undefined,
     });

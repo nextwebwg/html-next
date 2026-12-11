@@ -48,6 +48,19 @@ jobs:
           pnpm exec vitest run --config vitest.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose --disableConsoleIntercept
           packages/html-next-unplugin/tests/framework.test.ts packages/html-next-unplugin/tests/angular-framework.test.ts
           -t "supports named local HTML imports and TypeScript sidecars|shares the application entry and declaration for an aliased source directory|prepares concurrent framework consumers of the same source cache|preserves authored TypeScript side-effect imports in Angular production bundles"
+      - name: Run the remaining controls in all eight affected files
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose
+          packages/html-next/tests/component-registry.test.ts
+          packages/html-next/tests/host-types.test.ts
+          packages/html-next/tests/vanilla-types.test.ts
+          packages/html-next/tests/vue-props.test.ts
+          packages/html-next-converter/tests/react-composition-types.test.ts
+          packages/html-next-converter/tests/request-types.test.ts
+          packages/html-next-unplugin/tests/angular-framework.test.ts
+          packages/html-next-unplugin/tests/framework.test.ts
+          -t "^(?!.*(?:supports named local HTML imports and TypeScript sidecars|shares the application entry and declaration for an aliased source directory|prepares concurrent framework consumers of the same source cache|preserves authored TypeScript side-effect imports in Angular production bundles)).*$"
       - name: Trace installed sync and its app declaration sidecar
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
@@ -55,3 +68,7 @@ jobs:
         run: >-
           pnpm exec vitest run --config vitest.package.config.ts --maxWorkers=1 --no-file-parallelism --reporter=verbose --disableConsoleIntercept
           tests/package.test.ts -t "installs the source adapter and prepares React types through the consumer Vite config"
+      - name: Confirm diagnostic fixture cleanup
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: >-
+          node -e "const remaining = require('node:fs').readdirSync(require('node:os').tmpdir()).filter(name => /^html-next-(framework|angular-vite|package-consumer)-/.test(name)); console.log(JSON.stringify({remaining})); process.exitCode = Number(remaining.length > 0)"
