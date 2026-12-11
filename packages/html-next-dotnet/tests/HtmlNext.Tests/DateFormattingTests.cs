@@ -40,4 +40,17 @@ public sealed class DateFormattingTests
         using var writer = new StringWriter(); template.Write(writer, input);
         Assert.Equal(expected, writer.ToString());
     }
+
+    [Theory]
+    [InlineData(1709166900000L, "en-US", "hourCycle: 'h23'", "00")]
+    [InlineData(1709166900000L, "en-US", "hourCycle: 'h24'", "24")]
+    [InlineData(1709179500000L, "en-US-u-hc-h24", "hourCycle: 'h23', hour12: true", "04")]
+    public void KeepsTheRequestedStyledClockHourPart(long instant, string locale, string options, string hour)
+    {
+        var expression = "formatParts($value, 'time', { timeStyle: 'medium', timeZone: 'UTC', " + options + " }, '" + locale + "')";
+        var template = HtmlNextCompiler.Compile("<template component=\"x-clock\"><defs><prop name=\"value\" type=\"number\">Value.</prop></defs>"
+            + "<output>{" + expression + "[0].type}:{" + expression + "[0].value}</output></template>");
+        var input = new { value = instant };
+        Assert.Equal("<output>hour:" + hour + "</output>", template.Render(input));
+    }
 }

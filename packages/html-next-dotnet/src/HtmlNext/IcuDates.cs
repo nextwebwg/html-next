@@ -96,20 +96,36 @@ internal sealed partial class IcuFormatters
             if (status > 0 || formatter == 0) return false;
             generator = Function<OpenLocale>("udatpg_open")(settings.Locale, ref status);
             if (status > 0 || generator == 0) return false;
-            var toPattern = Function<DatePattern>("udat_toPattern");
-            var getSkeleton = Function<PatternText>("udatpg_getSkeleton");
+            var rebuild = !styled;
             if (styled)
             {
+                var toPattern = Function<DatePattern>("udat_toPattern");
                 var pattern = ReadText((nint buffer, int capacity, ref int error) => toPattern(formatter, 0, buffer, capacity, ref error));
                 if (pattern is null) return false;
-                skeleton = ReadText((nint buffer, int capacity, ref int error) => getSkeleton(0, pattern, pattern.Length, buffer, capacity, ref error))!;
-                if (skeleton is null) return false;
-                if (settings.Hour != 'j') skeleton = Regex.Replace(skeleton, "[hHKkj]", settings.Hour.ToString());
+                var styleSkeleton = DateSkeleton(pattern);
+                if (styleSkeleton is null) return false;
+                skeleton = styleSkeleton;
+                if (settings.TimeStyle >= 0 && settings.StyledHour != 'j')
+                {
+                    if (settings.Hour12Override)
+                    {
+                        // Recover the locale's styled width before switching the hour family.
+                        // Some ICU builds ignore the locale hour cycle when opening a style.
+                        var localeHour = LocaleHourCycle(settings.Locale);
+                        if (localeHour != 'j' && !skeleton.Contains(localeHour))
+                        {
+                            var localePattern = BestDatePattern(generator, WithHourCycle(skeleton, localeHour));
+                            if (localePattern is null || DateSkeleton(localePattern) is not { } localeSkeleton) return false;
+                            skeleton = localeSkeleton;
+                        }
+                    }
+                    rebuild = settings.Hour12Override || !skeleton.Contains(settings.StyledHour);
+                    if (rebuild) skeleton = WithHourCycle(skeleton, settings.StyledHour);
+                }
             }
-            if (!styled || settings.Hour != 'j')
+            if (rebuild)
             {
-                var best = Function<BestPattern>("udatpg_getBestPatternWithOptions");
-                var pattern = ReadText((nint buffer, int capacity, ref int error) => best(generator, skeleton, skeleton.Length, 1 << 11, buffer, capacity, ref error));
+                var pattern = BestDatePattern(generator, skeleton);
                 if (pattern is null) return false;
                 Function<ApplyPattern>("udat_applyPattern")(formatter, 0, pattern, pattern.Length);
             }
@@ -162,6 +178,36 @@ internal sealed partial class IcuFormatters
             if (generator != 0) Function<Close>("udatpg_close")(generator);
             if (formatter != 0) dateClose(formatter);
         }
+    }
+
+    private char LocaleHourCycle(string? locale)
+    {
+        if (locale?.Contains('@') != true) return 'j';
+        const int capacity = 4; // Three ASCII characters and the terminator.
+        var value = Marshal.AllocHGlobal(capacity);
+        try
+        {
+            var status = 0;
+            var length = Function<KeywordValue>("uloc_getKeywordValue")(locale, "hours", value, capacity, ref status);
+            return status <= 0 && length == capacity - 1
+                ? DateFormatting.HourCycleSymbol(Marshal.PtrToStringUTF8(value, length)) : 'j';
+        }
+        finally { Marshal.FreeHGlobal(value); }
+    }
+
+    private static string WithHourCycle(string skeleton, char hour) => Regex.Replace(skeleton, "[hHKkj]", hour.ToString());
+
+    private string? DateSkeleton(string pattern)
+    {
+        var getSkeleton = Function<PatternText>("udatpg_getSkeleton");
+        return ReadText((nint buffer, int capacity, ref int error) => getSkeleton(0, pattern, pattern.Length, buffer, capacity, ref error));
+    }
+
+    private string? BestDatePattern(nint generator, string skeleton)
+    {
+        const int matchHourWidth = 1 << 11; // UDATPG_MATCH_HOUR_FIELD_LENGTH
+        var best = Function<BestPattern>("udatpg_getBestPatternWithOptions");
+        return ReadText((nint buffer, int capacity, ref int error) => best(generator, skeleton, skeleton.Length, matchHourWidth, buffer, capacity, ref error));
     }
 
     private bool DateRange(DateSettings settings, string skeleton, nint calendar, double first, double last, out ExpressionValue output, out bool collapsed)

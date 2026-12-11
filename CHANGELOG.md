@@ -67,6 +67,8 @@
 
 - Route eligible Linux checks through organization runners. Keep browser qualification, browser reuse planning, and the 36-shard catalog qualification on GitHub-hosted Linux. The organization pool remains available to smaller checks.
 
+- Honor styled hour cycles and preserve locale hour width when overriding the clock in native .NET date formatting.
+
 ## 1.0.0-alpha.95
 
 - Render nested package components as native controls when importing a standalone Vanilla factory.

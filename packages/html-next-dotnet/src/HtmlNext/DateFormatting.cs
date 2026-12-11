@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace HtmlNext;
 
-internal sealed record DateSettings(string? Locale, string? Zone, string Skeleton, int DateStyle, int TimeStyle, char Hour, bool Civil);
+internal sealed record DateSettings(string? Locale, string? Zone, string Skeleton, int DateStyle, int TimeStyle, char StyledHour, bool Hour12Override, bool Civil);
 
 internal sealed class DateFormatting(ExpressionValue options)
 {
@@ -53,7 +53,8 @@ internal sealed class DateFormatting(ExpressionValue options)
         }
         var cycle = Choice("hourCycle", "", "h11", "h12", "h23", "h24");
         char hour = 'j';
-        if (Has("hour12"))
+        var hour12Override = Has("hour12");
+        if (hour12Override)
         {
             var input = Get("hour12");
             hour = input.Truthy || input.Type.Kind is "object" or "list" ? 'h' : 'H';
@@ -95,6 +96,12 @@ internal sealed class DateFormatting(ExpressionValue options)
             + Numeric(second, 's') + new string('S', fraction) + Named(period, 'B')
             + (zoneName switch { "short" => "z", "long" => "zzzz", "shortOffset" => "O", "longOffset" => "OOOO", "shortGeneric" => "v", "longGeneric" => "vvvv", _ => "" });
         static int Style(string name) => name switch { "full" => 0, "long" => 1, "medium" => 2, "short" => 3, _ => -1 };
-        return valid ? new(locale, zone, skeleton, Style(dateStyle), Style(timeStyle), hour, civil) : null;
+        var styledHour = hour12Override ? hour : HourCycleSymbol(cycle);
+        return valid ? new(locale, zone, skeleton, Style(dateStyle), Style(timeStyle), styledHour, hour12Override, civil) : null;
     }
+
+    internal static char HourCycleSymbol(string? cycle) => cycle switch
+    {
+        "h11" => 'K', "h12" => 'h', "h23" => 'H', "h24" => 'k', _ => 'j'
+    };
 }
