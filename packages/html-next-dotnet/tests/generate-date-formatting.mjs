@@ -73,7 +73,13 @@ for (const item of cases) {
   }
   if (item.name === 'instant range 1709210096789 1709210096789') native = 'Feb 29, 2024 at 12:34:56 PM';
   if (item.name === 'locale ar-EG') native = '٢٩ فبراير، ٢٠٢٤';
-  if (item.name === 'options {"month":"narrow","weekday":"narrow"}') native = 'F, T';
+  if (item.name === 'options {"month":"narrow","weekday":"narrow"}') {
+    item.platformExpected = {
+      'macos-icu-78.1-26B123': 'F, T',
+      'macos-icu-78.1-25G332': 'F T',
+    };
+    continue;
+  }
   if (native !== undefined) item.platformExpected = { 'macos-icu-78.1': native };
 }
 writeFileSync(new URL('./fixtures/date-formatting.json', import.meta.url), JSON.stringify(cases, null, 2) + '\n');

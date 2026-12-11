@@ -879,7 +879,8 @@
     "operation": "format",
     "expected": "F T",
     "platformExpected": {
-      "macos-icu-78.1": "F, T"
+      "macos-icu-78.1-26B123": "F, T",
+      "macos-icu-78.1-25G332": "F T"
     }
   },
   {

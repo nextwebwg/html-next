@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Runtime.InteropServices;
 using HtmlNext;
 using Xunit;
 
@@ -7,9 +6,6 @@ namespace HtmlNext.Tests;
 
 public sealed class DateFormattingTests
 {
-    [DllImport("/usr/lib/libicucore.A.dylib", EntryPoint = "u_getVersion", CallingConvention = CallingConvention.Cdecl)]
-    private static extern void GetMacIcuVersion([Out] byte[] version);
-
     public static IEnumerable<object[]> Cases()
     {
         using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures/date-formatting.json")));
@@ -35,12 +31,8 @@ public sealed class DateFormattingTests
         var input = new Dictionary<string, object?> { ["value"] = fixture.GetProperty("value") };
         if (operation == "formatRange") input["end"] = fixture.GetProperty("end");
         var expectedValue = fixture.GetProperty("expected");
-        if (OperatingSystem.IsMacOS() && fixture.TryGetProperty("platformExpected", out var platforms))
-        {
-            var version = new byte[4];
-            GetMacIcuVersion(version);
-            if (platforms.TryGetProperty($"macos-icu-{version[0]}.{version[1]}", out var platform)) expectedValue = platform;
-        }
+        if (OperatingSystem.IsMacOS() && fixture.TryGetProperty("platformExpected", out var platforms)
+            && MacIcuFixtureProfile.TryGetExpected(platforms, out var platform)) expectedValue = platform;
         var expected = "<output>" + (expectedValue.ValueKind == JsonValueKind.Null ? "" : parts
             ? string.Concat(expectedValue.EnumerateArray().Select(part => "<span>" + part.GetProperty("type").GetString() + ":" + part.GetProperty("value").GetString() + "</span>"))
             : expectedValue.GetString()) + "</output>";
