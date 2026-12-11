@@ -11,6 +11,7 @@ import { build } from "vite";
 import { chromium, firefox, webkit } from "playwright";
 import { htmlNext, hydrationModule } from "../src/index.js";
 import { decodeHydrationValue, encodeHydrationValue } from "../../html-next/src/hydration-value.js";
+import { DurationFormat } from "../../html-next/tests/fixtures/duration-format.js";
 import { launchParityBrowser } from "../../html-next/tests/pixel-parity.js";
 
 const execute = promisify(execFile);
@@ -212,6 +213,10 @@ describe.skipIf(process.env.HTMLNEXT_DOTNET_TEST !== "1")("native C# instance ad
       const root = window.document.querySelector("article")!;
       const outputs = [...root.querySelectorAll("output")];
       assert.deepEqual(outputs.map(output => output.textContent), ["0:00:01.25", "0:00:90"]);
+      // JSDOM has its own Intl realm, and Node 22 lacks the browser's duration formatter.
+      if (typeof Reflect.get(window.Intl, "DurationFormat") !== "function") {
+        Object.defineProperty(window.Intl, "DurationFormat", { configurable: true, value: DurationFormat, writable: true });
+      }
       window.eval(bundle);
       const client = Reflect.get(window, "NativeClient");
       client.hydrate();
@@ -219,8 +224,9 @@ describe.skipIf(process.env.HTMLNEXT_DOTNET_TEST !== "1")("native C# instance ad
       assert.ok(outputs.every((output, index) => root.querySelectorAll("output")[index] === output));
       assert.deepEqual(outputs.map(output => output.textContent), ["0:00:01.25", "0:00:90"]);
       client.componentRegistry.update(root, { elapsed: "-1.25s", seconds: 3 });
-      await new Promise(resolve => window.setTimeout(resolve, 0));
+      await new Promise<void>(resolve => window.queueMicrotask(resolve));
       assert.deepEqual(outputs.map(output => output.textContent), ["-0:00:01.25", "0:00:03"]);
+      assert.ok(outputs.every((output, index) => root.querySelectorAll("output")[index] === output));
     } finally { window.close(); }
   });
 
