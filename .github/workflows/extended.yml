@@ -11,22 +11,71 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: ${{ matrix.os }} Node ${{ matrix.node }}
+  probe:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nextwebwg/html-next' && github.ref == 'refs/heads/diagnostic/windows-icu-formatter'
+    name: Windows formatter probe / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ["22.22.2", "24"]
-    runs-on: ${{ fromJSON(startsWith(matrix.os, 'ubuntu-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || format('["{0}"]', matrix.os)) }}
+        node: ["22.22.2", "24.22.3"]
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: diagnostic
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          ref: cc77eb869729e2a7519f93449d9ea4691ae2b4b2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: npm install --global --ignore-scripts --force corepack@0.34.0
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm verify:pr
+      - name: Verify source and record the Windows toolchain
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $commit = git -C $source rev-parse HEAD
+          if ($commit -ne 'cc77eb869729e2a7519f93449d9ea4691ae2b4b2') { throw "Unexpected checkout $commit" }
+          if (git -C $source status --porcelain --untracked-files=all) { throw 'Source checkout is dirty' }
+          $formatterSource = git -C $source rev-parse 'HEAD:packages/html-next-dotnet/src'
+          if ($formatterSource -ne 'ad56fac715f4085bc46ae6fbc90ba3e01f0bc34b') { throw 'Unexpected formatter source tree' }
+          $expectedNode = 'v${{ matrix.node }}'
+          if ((node --version) -ne $expectedNode) { throw "Expected Node $expectedNode" }
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
+            Select-Object ProductName, DisplayVersion, CurrentBuildNumber, UBR, BuildLabEx |
+            ConvertTo-Json -Compress
+          [ordered]@{source=$commit; formatterSource=$formatterSource; imageOS=$env:ImageOS; imageVersion=$env:ImageVersion; runnerArch=$env:RUNNER_ARCH} |
+            ConvertTo-Json -Compress
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Probe native and managed formatters
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/.github/diagnostics/windows-formatter'
+          $output = Join-Path $env:RUNNER_TEMP 'html-next-formatter-probe'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          Push-Location $source
+          try {
+            node "$probe/node.mjs" "$output/node.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            dotnet run --project "$probe/Probe.csproj" "-p:SourceRoot=$source" --artifacts-path "$output/build" -c Release -- "$probe/failure-map.json" "$output/managed.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python "$probe/native.py" "$probe/failure-map.json" "$output/managed.json" "$output/native.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python "$probe/compare.py" "$probe/failure-map.json" "$output/managed.json" "$output/native.json" "$output/node.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (git status --porcelain --untracked-files=all) { throw 'Source checkout changed' }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath $output -Recurse -Force
+          }

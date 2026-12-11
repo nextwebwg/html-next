@@ -1,0 +1,2673 @@
+[
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language en-US code",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "American English"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language en-US none",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "American English"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language zh-Hant code",
+      "value": "zh-Hant",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Traditional Chinese",
+      "platformExpected": {
+        "macos-icu-78.1": "Chinese, Traditional"
+      }
+    },
+    "actualLog": "\"<output>Chinese (Traditional)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language zh-Hant none",
+      "value": "zh-Hant",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Traditional Chinese",
+      "platformExpected": {
+        "macos-icu-78.1": "Chinese, Traditional"
+      }
+    },
+    "actualLog": "\"<output>Chinese (Traditional)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language fr-CA code",
+      "value": "fr-CA",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Canadian French"
+    },
+    "actualLog": "\"<output>French (Canada)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language fr-CA none",
+      "value": "fr-CA",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Canadian French"
+    },
+    "actualLog": "\"<output>French (Canada)</output>\""
+  },
+  {
+    "group": "duration",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "de-DE narrow format",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "format",
+      "options": {
+        "style": "narrow"
+      },
+      "locale": "de-DE",
+      "expected": "1 J, 2 M, 3 W, 4 T, 5h, 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns",
+      "platformExpected": {
+        "macos-icu-78.1": "1J 2M 3W 4d 5h 6min 7s 123ms 456μs 789ns",
+        "linux-icu-74.2": "1 J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns"
+      }
+    },
+    "actualLog": "···\" J, 2 M, 3 W, 4 T, 5 Std., 6 Min., 7 Sek.\"···"
+  },
+  {
+    "group": "duration",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "de-DE narrow formatParts",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "formatParts",
+      "options": {
+        "style": "narrow"
+      },
+      "locale": "de-DE",
+      "expected": [
+        {
+          "type": "integer",
+          "value": "1",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "J",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "2",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "M",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "3",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "W",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "4",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "T",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "5",
+          "unit": "hour"
+        },
+        {
+          "type": "unit",
+          "value": "h",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "6",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "minute"
+        },
+        {
+          "type": "unit",
+          "value": "Min.",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "7",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "second"
+        },
+        {
+          "type": "unit",
+          "value": "Sek.",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "123",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "millisecond"
+        },
+        {
+          "type": "unit",
+          "value": "ms",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "456",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "microsecond"
+        },
+        {
+          "type": "unit",
+          "value": "μs",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " und "
+        },
+        {
+          "type": "integer",
+          "value": "789",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "unit",
+          "value": "ns",
+          "unit": "nanosecond"
+        }
+      ],
+      "platformExpected": {
+        "macos-icu-78.1": [
+          {
+            "type": "integer",
+            "value": "1",
+            "unit": "year"
+          },
+          {
+            "type": "unit",
+            "value": "J",
+            "unit": "year"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "2",
+            "unit": "month"
+          },
+          {
+            "type": "unit",
+            "value": "M",
+            "unit": "month"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "3",
+            "unit": "week"
+          },
+          {
+            "type": "unit",
+            "value": "W",
+            "unit": "week"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "4",
+            "unit": "day"
+          },
+          {
+            "type": "unit",
+            "value": "d",
+            "unit": "day"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "5",
+            "unit": "hour"
+          },
+          {
+            "type": "unit",
+            "value": "h",
+            "unit": "hour"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "6",
+            "unit": "minute"
+          },
+          {
+            "type": "unit",
+            "value": "min",
+            "unit": "minute"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "7",
+            "unit": "second"
+          },
+          {
+            "type": "unit",
+            "value": "s",
+            "unit": "second"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "123",
+            "unit": "millisecond"
+          },
+          {
+            "type": "unit",
+            "value": "ms",
+            "unit": "millisecond"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "456",
+            "unit": "microsecond"
+          },
+          {
+            "type": "unit",
+            "value": "μs",
+            "unit": "microsecond"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "integer",
+            "value": "789",
+            "unit": "nanosecond"
+          },
+          {
+            "type": "unit",
+            "value": "ns",
+            "unit": "nanosecond"
+          }
+        ],
+        "linux-icu-74.2": [
+          {
+            "type": "integer",
+            "value": "1",
+            "unit": "year"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "year"
+          },
+          {
+            "type": "unit",
+            "value": "J",
+            "unit": "year"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "2",
+            "unit": "month"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "month"
+          },
+          {
+            "type": "unit",
+            "value": "M",
+            "unit": "month"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "3",
+            "unit": "week"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "week"
+          },
+          {
+            "type": "unit",
+            "value": "W",
+            "unit": "week"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "4",
+            "unit": "day"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "day"
+          },
+          {
+            "type": "unit",
+            "value": "T",
+            "unit": "day"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "5",
+            "unit": "hour"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "hour"
+          },
+          {
+            "type": "unit",
+            "value": "Std.",
+            "unit": "hour"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "6",
+            "unit": "minute"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "minute"
+          },
+          {
+            "type": "unit",
+            "value": "Min.",
+            "unit": "minute"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "7",
+            "unit": "second"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "second"
+          },
+          {
+            "type": "unit",
+            "value": "Sek.",
+            "unit": "second"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "123",
+            "unit": "millisecond"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "millisecond"
+          },
+          {
+            "type": "unit",
+            "value": "ms",
+            "unit": "millisecond"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "integer",
+            "value": "456",
+            "unit": "microsecond"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "microsecond"
+          },
+          {
+            "type": "unit",
+            "value": "μs",
+            "unit": "microsecond"
+          },
+          {
+            "type": "literal",
+            "value": " und "
+          },
+          {
+            "type": "integer",
+            "value": "789",
+            "unit": "nanosecond"
+          },
+          {
+            "type": "literal",
+            "value": " ",
+            "unit": "nanosecond"
+          },
+          {
+            "type": "unit",
+            "value": "ns",
+            "unit": "nanosecond"
+          }
+        ]
+      }
+    },
+    "actualLog": "···\":5:hour</span><span>literal: :hour</span>\"···"
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language en-BU code",
+      "value": "en-BU",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "English (Myanmar [Burma])",
+      "platformExpected": {
+        "macos-icu-78.1": "English (Myanmar)"
+      }
+    },
+    "actualLog": "\"<output>English (Myanmar)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name language en-BU none",
+      "value": "en-BU",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "English (Myanmar [Burma])",
+      "platformExpected": {
+        "macos-icu-78.1": "English (Myanmar)"
+      }
+    },
+    "actualLog": "\"<output>English (Myanmar)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name calendar islamic-civil code",
+      "value": "islamic-civil",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "calendar",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Hijri Calendar (tabular, civil epoch)"
+    },
+    "actualLog": "\"<output>Islamic Calendar (tabular, civil \"···"
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "name calendar islamic-civil none",
+      "value": "islamic-civil",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "calendar",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Hijri Calendar (tabular, civil epoch)"
+    },
+    "actualLog": "\"<output>Islamic Calendar (tabular, civil \"···"
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "language long dialect",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "long",
+        "languageDisplay": "dialect"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "American English"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "language short dialect",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "short",
+        "languageDisplay": "dialect"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "US English"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "language short standard",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "short",
+        "languageDisplay": "standard"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "English (US)"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "language narrow dialect",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "narrow",
+        "languageDisplay": "dialect"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "US English"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "name-plural",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "language narrow standard",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "narrow",
+        "languageDisplay": "standard"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "English (US)"
+    },
+    "actualLog": "\"<output>English (United States)</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "parts time",
+      "value": "12:34:56.789",
+      "inputType": "time",
+      "formatter": null,
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ]
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "parts datetime-local",
+      "value": "2024-02-29T12:34:56.789",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "month",
+          "value": "Feb"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "day",
+          "value": "29"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "year",
+          "value": "2024"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ],
+      "platformExpected": {
+        "macos-icu-78.1": [
+          {
+            "type": "month",
+            "value": "Feb"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "day",
+            "value": "29"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "year",
+            "value": "2024"
+          },
+          {
+            "type": "literal",
+            "value": " at "
+          },
+          {
+            "type": "hour",
+            "value": "12"
+          },
+          {
+            "type": "literal",
+            "value": ":"
+          },
+          {
+            "type": "minute",
+            "value": "34"
+          },
+          {
+            "type": "literal",
+            "value": ":"
+          },
+          {
+            "type": "second",
+            "value": "56"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "dayPeriod",
+            "value": "PM"
+          }
+        ]
+      }
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "parts datetime",
+      "value": "2024-02-29T12:34:56.789Z",
+      "inputType": "datetime",
+      "formatter": null,
+      "options": {
+        "timeZone": "UTC"
+      },
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "month",
+          "value": "Feb"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "day",
+          "value": "29"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "year",
+          "value": "2024"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ],
+      "platformExpected": {
+        "macos-icu-78.1": [
+          {
+            "type": "month",
+            "value": "Feb"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "day",
+            "value": "29"
+          },
+          {
+            "type": "literal",
+            "value": ", "
+          },
+          {
+            "type": "year",
+            "value": "2024"
+          },
+          {
+            "type": "literal",
+            "value": " at "
+          },
+          {
+            "type": "hour",
+            "value": "12"
+          },
+          {
+            "type": "literal",
+            "value": ":"
+          },
+          {
+            "type": "minute",
+            "value": "34"
+          },
+          {
+            "type": "literal",
+            "value": ":"
+          },
+          {
+            "type": "second",
+            "value": "56"
+          },
+          {
+            "type": "literal",
+            "value": " "
+          },
+          {
+            "type": "dayPeriod",
+            "value": "PM"
+          }
+        ]
+      }
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "range 2024-02-29 2024-03-02",
+      "value": "2024-02-29",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-03-02",
+      "expected": "Feb 29 – Mar 2, 2024"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "range 2024-02-29 2024-02-29",
+      "value": "2024-02-29",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-02-29",
+      "expected": "Feb 29, 2024"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "range 2024-03-02 2024-02-29",
+      "value": "2024-03-02",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-02-29",
+      "expected": "Mar 2 – Feb 29, 2024"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "styled cycle h11",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "dateStyle": "medium",
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hourCycle": "h11"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "Feb 29, 2024, 0:34:56 PM",
+      "platformExpected": {
+        "macos-icu-78.1": "Feb 29, 2024 at 0:34:56 PM"
+      }
+    },
+    "actualLog": "···\"output>Feb 29, 2024, 12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "styled cycle h23",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "dateStyle": "medium",
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hourCycle": "h23"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "Feb 29, 2024, 12:34:56",
+      "platformExpected": {
+        "macos-icu-78.1": "Feb 29, 2024 at 12:34:56"
+      }
+    },
+    "actualLog": "···\"output>Feb 29, 2024, 12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "styled cycle h24",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "dateStyle": "medium",
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hourCycle": "h24"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "Feb 29, 2024, 12:34:56",
+      "platformExpected": {
+        "macos-icu-78.1": "Feb 29, 2024 at 12:34:56"
+      }
+    },
+    "actualLog": "···\"output>Feb 29, 2024, 12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "styled hour12 en-US-u-hc-h24 true",
+      "value": 1709179500000,
+      "inputType": "number",
+      "formatter": "time",
+      "options": {
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hour12": true
+      },
+      "locale": "en-US-u-hc-h24",
+      "operation": "format",
+      "expected": "04:05:00 AM"
+    },
+    "actualLog": "\"<output>4:05:00 AM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "historic range 0001-01-01",
+      "value": "0001-01-01",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "0001-01-03",
+      "expected": "Jan 1 – 3, 1"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "historic range 1000-02-28",
+      "value": "1000-02-28",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "1000-03-02",
+      "expected": "Feb 28 – Mar 2, 1000"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "historic range 10000-01-01",
+      "value": "10000-01-01",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "10000-01-03",
+      "expected": "Jan 1 – 3, 10000"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "instant range 1709210096789 1709210096789",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "timeZone": "UTC"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": 1709210096789,
+      "expected": "Feb 29, 2024, 12:34:56 PM",
+      "platformExpected": {
+        "macos-icu-78.1": "Feb 29, 2024 at 12:34:56 PM"
+      }
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "instant range 1709210096789 1709213696789",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "timeZone": "UTC"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": 1709213696789,
+      "expected": "Feb 29, 2024, 12:34:56 PM – 1:34:56 PM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil clock parts long",
+      "value": "12:34:56",
+      "inputType": "time",
+      "formatter": null,
+      "options": {
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ]
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil datetime parts long",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "month",
+          "value": "February"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "day",
+          "value": "29"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "year",
+          "value": "2024"
+        },
+        {
+          "type": "literal",
+          "value": " at "
+        },
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ]
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil collapsed range long",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-02-29T12:34:56",
+      "expected": "February 29, 2024 at 12:34:56 PM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil clock long",
+      "value": "12:34:56",
+      "inputType": "time",
+      "formatter": null,
+      "options": {
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "12:34:56 PM"
+    },
+    "actualLog": "\"<output>12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil datetime long",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "February 29, 2024 at 12:34:56 PM"
+    },
+    "actualLog": "···\"February 29, 2024 at 12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil range long",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "long"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-03-01T13:35:57",
+      "expected": "February 29, 2024 at 12:34:56 PM – March 1, 2024 at 1:35:57 PM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil clock parts full",
+      "value": "12:34:56",
+      "inputType": "time",
+      "formatter": null,
+      "options": {
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ]
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil datetime parts full",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "month",
+          "value": "February"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "day",
+          "value": "29"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "year",
+          "value": "2024"
+        },
+        {
+          "type": "literal",
+          "value": " at "
+        },
+        {
+          "type": "hour",
+          "value": "12"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "minute",
+          "value": "34"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "second",
+          "value": "56"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "dayPeriod",
+          "value": "PM"
+        }
+      ]
+    },
+    "actualLog": "···\"/span><span>literal: </span><span>dayPeri\"···"
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil collapsed range full",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-02-29T12:34:56",
+      "expected": "February 29, 2024 at 12:34:56 PM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil clock full",
+      "value": "12:34:56",
+      "inputType": "time",
+      "formatter": null,
+      "options": {
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "12:34:56 PM"
+    },
+    "actualLog": "\"<output>12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil datetime full",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "February 29, 2024 at 12:34:56 PM"
+    },
+    "actualLog": "···\"February 29, 2024 at 12:34:56 PM</output>\""
+  },
+  {
+    "group": "date",
+    "role": "hosted failure",
+    "fixture": {
+      "name": "civil range full",
+      "value": "2024-02-29T12:34:56",
+      "inputType": "datetime-local",
+      "formatter": null,
+      "options": {
+        "dateStyle": "long",
+        "timeStyle": "full"
+      },
+      "locale": "en-US",
+      "operation": "formatRange",
+      "end": "2024-03-01T13:35:57",
+      "expected": "February 29, 2024 at 12:34:56 PM – March 1, 2024 at 1:35:57 PM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "styled cycle h12",
+      "value": 1709210096789,
+      "inputType": "number",
+      "formatter": "dateTime",
+      "options": {
+        "dateStyle": "medium",
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hourCycle": "h12"
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "Feb 29, 2024, 12:34:56 PM",
+      "platformExpected": {
+        "macos-icu-78.1": "Feb 29, 2024 at 12:34:56 PM"
+      }
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "styled hour12 en-US true",
+      "value": 1709179500000,
+      "inputType": "number",
+      "formatter": "time",
+      "options": {
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hour12": true
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "4:05:00 AM"
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "styled hour12 en-US false",
+      "value": 1709179500000,
+      "inputType": "number",
+      "formatter": "time",
+      "options": {
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hour12": false
+      },
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "04:05:00"
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "styled hour12 en-US-u-hc-h24 false",
+      "value": 1709179500000,
+      "inputType": "number",
+      "formatter": "time",
+      "options": {
+        "timeStyle": "medium",
+        "timeZone": "UTC",
+        "hour12": false
+      },
+      "locale": "en-US-u-hc-h24",
+      "operation": "format",
+      "expected": "04:05:00"
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "parts date",
+      "value": "2024-02-29",
+      "inputType": "date",
+      "formatter": null,
+      "options": {},
+      "locale": "en-US",
+      "operation": "formatParts",
+      "expected": [
+        {
+          "type": "month",
+          "value": "Feb"
+        },
+        {
+          "type": "literal",
+          "value": " "
+        },
+        {
+          "type": "day",
+          "value": "29"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "year",
+          "value": "2024"
+        }
+      ]
+    }
+  },
+  {
+    "group": "date",
+    "role": "passing control",
+    "fixture": {
+      "name": "civil 1000-03-01",
+      "value": "1000-03-01",
+      "inputType": "string",
+      "formatter": "date",
+      "options": {},
+      "locale": "en-US",
+      "operation": "format",
+      "expected": "Mar 1, 1000"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "language long standard",
+      "value": "en-US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "style": "long",
+        "languageDisplay": "standard"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "English (United States)",
+      "platformExpected": {
+        "macos-icu-78.1": "English (US)"
+      }
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "name region US code",
+      "value": "US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "region",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "United States"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "name calendar gregory code",
+      "value": "gregory",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "calendar",
+        "fallback": "code"
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "Gregorian Calendar"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "name language zz none",
+      "value": "zz",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "language",
+        "fallback": "none"
+      },
+      "locale": "en-US",
+      "status": "absent",
+      "expected": null
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "plural en-US 1",
+      "value": 1,
+      "inputType": "number",
+      "formatter": "plural",
+      "options": {
+        "forms": {
+          "zero": "zero: #",
+          "one": "one: #",
+          "two": "two: #",
+          "few": "few: #",
+          "many": "many: #",
+          "other": "other: #"
+        }
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "one: 1"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "plural ru-RU 2",
+      "value": 2,
+      "inputType": "number",
+      "formatter": "plural",
+      "options": {
+        "forms": {
+          "zero": "zero: #",
+          "one": "one: #",
+          "two": "two: #",
+          "few": "few: #",
+          "many": "many: #",
+          "other": "other: #"
+        }
+      },
+      "locale": "ru-RU",
+      "status": "value",
+      "expected": "few: 2"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "ordinal 22",
+      "value": 22,
+      "inputType": "number",
+      "formatter": "plural",
+      "options": {
+        "type": "ordinal",
+        "forms": {
+          "zero": "zero: #",
+          "one": "one: #",
+          "two": "two: #",
+          "few": "few: #",
+          "many": "many: #",
+          "other": "other: #"
+        }
+      },
+      "locale": "en-US",
+      "status": "value",
+      "expected": "two: 22"
+    }
+  },
+  {
+    "group": "name-plural",
+    "role": "passing control",
+    "fixture": {
+      "name": "invalid name options {\"type\":\"invalid\"}",
+      "value": "US",
+      "inputType": "string",
+      "formatter": "displayName",
+      "options": {
+        "type": "invalid"
+      },
+      "locale": "en-US",
+      "status": "invalid",
+      "expected": null
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE long format",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "format",
+      "options": {
+        "style": "long"
+      },
+      "locale": "de-DE",
+      "expected": "1 Jahr, 2 Monate, 3 Wochen, 4 Tage, 5 Stunden, 6 Minuten, 7 Sekunden, 123 Millisekunden, 456 Mikrosekunden und 789 Nanosekunden"
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE long formatParts",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "formatParts",
+      "options": {
+        "style": "long"
+      },
+      "locale": "de-DE",
+      "expected": [
+        {
+          "type": "integer",
+          "value": "1",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "Jahr",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "2",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "Monate",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "3",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "Wochen",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "4",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "Tage",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "5",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "hour"
+        },
+        {
+          "type": "unit",
+          "value": "Stunden",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "6",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "minute"
+        },
+        {
+          "type": "unit",
+          "value": "Minuten",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "7",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "second"
+        },
+        {
+          "type": "unit",
+          "value": "Sekunden",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "123",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "millisecond"
+        },
+        {
+          "type": "unit",
+          "value": "Millisekunden",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "456",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "microsecond"
+        },
+        {
+          "type": "unit",
+          "value": "Mikrosekunden",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " und "
+        },
+        {
+          "type": "integer",
+          "value": "789",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "unit",
+          "value": "Nanosekunden",
+          "unit": "nanosecond"
+        }
+      ]
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE short format",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "format",
+      "options": {
+        "style": "short"
+      },
+      "locale": "de-DE",
+      "expected": "1 J, 2 Mon., 3 Wo., 4 Tg., 5 Std., 6 Min., 7 Sek., 123 ms, 456 μs und 789 ns"
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE short formatParts",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "formatParts",
+      "options": {
+        "style": "short"
+      },
+      "locale": "de-DE",
+      "expected": [
+        {
+          "type": "integer",
+          "value": "1",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "J",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "2",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "Mon.",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "3",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "Wo.",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "4",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "Tg.",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "5",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "hour"
+        },
+        {
+          "type": "unit",
+          "value": "Std.",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "6",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "minute"
+        },
+        {
+          "type": "unit",
+          "value": "Min.",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "7",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "second"
+        },
+        {
+          "type": "unit",
+          "value": "Sek.",
+          "unit": "second"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "123",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "millisecond"
+        },
+        {
+          "type": "unit",
+          "value": "ms",
+          "unit": "millisecond"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "456",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "microsecond"
+        },
+        {
+          "type": "unit",
+          "value": "μs",
+          "unit": "microsecond"
+        },
+        {
+          "type": "literal",
+          "value": " und "
+        },
+        {
+          "type": "integer",
+          "value": "789",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "nanosecond"
+        },
+        {
+          "type": "unit",
+          "value": "ns",
+          "unit": "nanosecond"
+        }
+      ]
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE digital format",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "format",
+      "options": {
+        "style": "digital"
+      },
+      "locale": "de-DE",
+      "expected": "1 J, 2 Mon., 3 Wo., 4 Tg. und 5:06:07,123456789"
+    }
+  },
+  {
+    "group": "duration",
+    "role": "passing control",
+    "fixture": {
+      "name": "de-DE digital formatParts",
+      "value": {
+        "years": 1,
+        "months": 2,
+        "weeks": 3,
+        "days": 4,
+        "hours": 5,
+        "minutes": 6,
+        "seconds": 7,
+        "milliseconds": 123,
+        "microseconds": 456,
+        "nanoseconds": 789
+      },
+      "inputType": "object",
+      "formatter": "duration",
+      "operation": "formatParts",
+      "options": {
+        "style": "digital"
+      },
+      "locale": "de-DE",
+      "expected": [
+        {
+          "type": "integer",
+          "value": "1",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "year"
+        },
+        {
+          "type": "unit",
+          "value": "J",
+          "unit": "year"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "2",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "month"
+        },
+        {
+          "type": "unit",
+          "value": "Mon.",
+          "unit": "month"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "3",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "week"
+        },
+        {
+          "type": "unit",
+          "value": "Wo.",
+          "unit": "week"
+        },
+        {
+          "type": "literal",
+          "value": ", "
+        },
+        {
+          "type": "integer",
+          "value": "4",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " ",
+          "unit": "day"
+        },
+        {
+          "type": "unit",
+          "value": "Tg.",
+          "unit": "day"
+        },
+        {
+          "type": "literal",
+          "value": " und "
+        },
+        {
+          "type": "integer",
+          "value": "5",
+          "unit": "hour"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "integer",
+          "value": "06",
+          "unit": "minute"
+        },
+        {
+          "type": "literal",
+          "value": ":"
+        },
+        {
+          "type": "integer",
+          "value": "07",
+          "unit": "second"
+        },
+        {
+          "type": "decimal",
+          "value": ",",
+          "unit": "second"
+        },
+        {
+          "type": "fraction",
+          "value": "123456789",
+          "unit": "second"
+        }
+      ]
+    }
+  }
+]
