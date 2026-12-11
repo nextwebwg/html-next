@@ -11,22 +11,106 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: ${{ matrix.os }} Node ${{ matrix.node }}
+  probe:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'nextwebwg/html-next' && github.ref == 'refs/heads/diagnostic/windows-icu-qualification'
+    name: Windows formatter qualification / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: ["22.22.2", "24"]
-    runs-on: ${{ fromJSON(startsWith(matrix.os, 'ubuntu-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER_LABELS || format('["{0}"]', matrix.os)) }}
+        node: ["22.22.2", "24.22.3"]
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: diagnostic
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          ref: 6ff7f94335796e758942be871cc81a5bb1134bad
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: npm install --global --ignore-scripts --force corepack@0.34.0
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm verify:pr
+      - name: Verify source and record the Windows toolchain
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'source'
+          $commit = git -C $source rev-parse HEAD
+          if ($commit -ne '6ff7f94335796e758942be871cc81a5bb1134bad') { throw "Unexpected checkout $commit" }
+          if (git -C $source status --porcelain --untracked-files=all) { throw 'Source checkout is dirty' }
+          $formatterSource = git -C $source rev-parse 'HEAD:packages/html-next-dotnet/src'
+          $formatterTests = git -C $source rev-parse 'HEAD:packages/html-next-dotnet/tests'
+          if ($formatterSource -ne '6802b08ef75d8cf5598e0fd19f6c272fe564e031' -or $formatterTests -ne '86e29e2d37de75bf625b9b94e4eea248dfb2dd86') { throw 'Unexpected formatter source or test tree' }
+          $expectedNode = 'v${{ matrix.node }}'
+          if ((node --version) -ne $expectedNode) { throw "Expected Node $expectedNode" }
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' |
+            Select-Object ProductName, DisplayVersion, CurrentBuildNumber, UBR, BuildLabEx |
+            ConvertTo-Json -Compress
+          [ordered]@{source=$commit; formatterSource=$formatterSource; formatterTests=$formatterTests; imageOS=$env:ImageOS; imageVersion=$env:ImageVersion; runnerArch=$env:RUNNER_ARCH} |
+            ConvertTo-Json -Compress
+          git -C $source ls-tree -r HEAD | Select-String '(^|[ /\x09])(pnpm-lock.yaml|packages.lock.json)$'
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet --list-sdks
+          dotnet --list-runtimes
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run owning xUnit assertions with in-process selector trace
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        working-directory: source
+        run: |
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/.github/diagnostics/windows-icu-qualification'
+          $output = Join-Path $env:RUNNER_TEMP 'html-next-icu-qualification'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          dotnet restore packages/html-next-dotnet/tests/HtmlNext.Tests --locked-mode --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Locked xUnit restore failed' }
+          dotnet test packages/html-next-dotnet/tests/HtmlNext.Tests -c Release --no-restore --nologo "-p:CustomAfterMicrosoftCommonTargets=$probe/Trace.targets" --filter 'FullyQualifiedName~DateFormattingTests|FullyQualifiedName~DurationFormattingTests|FullyQualifiedName~NamePluralFormattingTests|FullyQualifiedName~WindowsIcuDiagnostic' --logger 'trx;LogFileName=xunit.trx' --results-directory "$output" *> "$output/xunit-console.log"
+          $testExit = $LASTEXITCODE
+          Get-Content -LiteralPath "$output/xunit-console.log" -Tail 12
+          "XUNIT_EXIT $testExit"
+          if (!(Test-Path -LiteralPath "$output/xunit.trx")) { throw 'Owning xUnit evidence was not produced' }
+          exit 0
+      - name: Record managed renderer and system ICU controls
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        working-directory: source
+        run: |
+          $source = (Get-Location).Path
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/.github/diagnostics/windows-icu-qualification'
+          $output = Join-Path $env:RUNNER_TEMP 'html-next-icu-qualification'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          node "$probe/node.mjs" "$output/node.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Node identity probe failed' }
+          dotnet restore "$probe/managed/Probe.csproj" --locked-mode "--artifacts-path" "$output/build" "-p:SourceRoot=$source"
+          if ($LASTEXITCODE -ne 0) { throw 'Locked formatter probe restore failed' }
+          dotnet run --project "$probe/managed/Probe.csproj" "-p:SourceRoot=$source" --artifacts-path "$output/build" -c Release --no-restore -- "$probe/cases.json" "$output/managed.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Managed formatter probe failed' }
+          python -B "$probe/native.py" "$probe/cases.json" "$output/managed.json" "$output/native.json"
+          if ($LASTEXITCODE -ne 0) { throw 'System ICU probe failed' }
+      - name: Emit and verify fixture clock and known system range deltas
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/.github/diagnostics/windows-icu-qualification'
+          python -B "$probe/record.py" "$probe/cases.json" (Join-Path $env:RUNNER_TEMP 'html-next-icu-qualification')
+          if ($LASTEXITCODE -ne 0) { throw 'See the scoped qualification deltas above' }
+      - name: Compare the isolated calendar-capable runtime asset
+        if: ${{ !cancelled() && matrix.node == '24.22.3' }}
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/.github/diagnostics/windows-icu-qualification'
+          & "$probe/run-range-backend-probe.ps1"
+      - name: Verify clean locked source and remove diagnostic scratch
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        working-directory: source
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'html-next-icu-qualification'
+          if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
+          if (git status --porcelain --untracked-files=all) { git status --short; throw 'Source checkout changed' }
+          git ls-tree -r HEAD | Select-String '(^|[ /\x09])(pnpm-lock.yaml|packages.lock.json)$'

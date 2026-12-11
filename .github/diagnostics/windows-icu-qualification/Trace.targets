@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'HtmlNext.Tests'">
+    <Compile Include="$(MSBuildThisFileDirectory)WindowsIcuDiagnostic.cs" />
+  </ItemGroup>
+</Project>

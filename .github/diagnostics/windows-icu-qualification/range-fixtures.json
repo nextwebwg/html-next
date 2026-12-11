@@ -1,0 +1,153 @@
+[
+  {
+    "name": "range 2024-02-29 2024-03-02",
+    "value": "2024-02-29",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-03-02",
+    "expected": "Feb 29 – Mar 2, 2024"
+  },
+  {
+    "name": "range 2024-02-29 2024-02-29",
+    "value": "2024-02-29",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-02-29",
+    "expected": "Feb 29, 2024"
+  },
+  {
+    "name": "range 2024-03-02 2024-02-29",
+    "value": "2024-03-02",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-02-29",
+    "expected": "Mar 2 – Feb 29, 2024"
+  },
+  {
+    "name": "historic range 0001-01-01",
+    "value": "0001-01-01",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "0001-01-03",
+    "expected": "Jan 1 – 3, 1"
+  },
+  {
+    "name": "historic range 1000-02-28",
+    "value": "1000-02-28",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "1000-03-02",
+    "expected": "Feb 28 – Mar 2, 1000"
+  },
+  {
+    "name": "historic range 10000-01-01",
+    "value": "10000-01-01",
+    "inputType": "string",
+    "formatter": "date",
+    "options": {},
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "10000-01-03",
+    "expected": "Jan 1 – 3, 10000"
+  },
+  {
+    "name": "instant range 1709210096789 1709210096789",
+    "value": 1709210096789,
+    "inputType": "number",
+    "formatter": "dateTime",
+    "options": {
+      "timeZone": "UTC"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": 1709210096789,
+    "expected": "Feb 29, 2024, 12:34:56 PM",
+    "platformExpected": {
+      "macos-icu-78.1": "Feb 29, 2024 at 12:34:56 PM"
+    }
+  },
+  {
+    "name": "instant range 1709210096789 1709213696789",
+    "value": 1709210096789,
+    "inputType": "number",
+    "formatter": "dateTime",
+    "options": {
+      "timeZone": "UTC"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": 1709213696789,
+    "expected": "Feb 29, 2024, 12:34:56 PM – 1:34:56 PM"
+  },
+  {
+    "name": "civil collapsed range long",
+    "value": "2024-02-29T12:34:56",
+    "inputType": "datetime-local",
+    "formatter": null,
+    "options": {
+      "dateStyle": "long",
+      "timeStyle": "long"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-02-29T12:34:56",
+    "expected": "February 29, 2024 at 12:34:56 PM"
+  },
+  {
+    "name": "civil range long",
+    "value": "2024-02-29T12:34:56",
+    "inputType": "datetime-local",
+    "formatter": null,
+    "options": {
+      "dateStyle": "long",
+      "timeStyle": "long"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-03-01T13:35:57",
+    "expected": "February 29, 2024 at 12:34:56 PM – March 1, 2024 at 1:35:57 PM"
+  },
+  {
+    "name": "civil collapsed range full",
+    "value": "2024-02-29T12:34:56",
+    "inputType": "datetime-local",
+    "formatter": null,
+    "options": {
+      "dateStyle": "long",
+      "timeStyle": "full"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-02-29T12:34:56",
+    "expected": "February 29, 2024 at 12:34:56 PM"
+  },
+  {
+    "name": "civil range full",
+    "value": "2024-02-29T12:34:56",
+    "inputType": "datetime-local",
+    "formatter": null,
+    "options": {
+      "dateStyle": "long",
+      "timeStyle": "full"
+    },
+    "locale": "en-US",
+    "operation": "formatRange",
+    "end": "2024-03-01T13:35:57",
+    "expected": "February 29, 2024 at 12:34:56 PM – March 1, 2024 at 1:35:57 PM"
+  }
+]
